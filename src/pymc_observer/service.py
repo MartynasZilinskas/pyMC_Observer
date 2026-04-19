@@ -12,11 +12,18 @@ from typing import Any
 
 from pymc_core.node.node import MeshNode
 
-from pymc_observer.config import ConfigError, default_config_path, load_config_path, mesh_node_config_dict
+from pymc_observer.config import (
+    ConfigError,
+    RepeaterTelemetryMqttModuleConfig,
+    default_config_path,
+    load_config_path,
+    mesh_node_config_dict,
+)
 from pymc_observer.events import build_packet_event
 from pymc_observer.identity_store import load_or_create_local_identity, resolve_identity_path
 from pymc_observer.modules.factory import build_observer_modules
 from pymc_observer.radio import build_sx1262_radio
+from pymc_observer.repeater_status import build_repeater_contact_book
 
 
 class _ObserverPacketStats:
@@ -57,12 +64,28 @@ async def _run(config_path: Path) -> None:
     origin_id = identity.get_public_key().hex()
     log.info("Observer public key (hex): %s", origin_id)
     mesh_cfg = mesh_node_config_dict(app)
-    node = MeshNode(radio=radio, local_identity=identity, config=mesh_cfg, logger=log)
+    contacts = None
+    if any(isinstance(m, RepeaterTelemetryMqttModuleConfig) and m.enabled for m in app.service.modules):
+        contacts = build_repeater_contact_book(app)
+    node = MeshNode(
+        radio=radio,
+        local_identity=identity,
+        config=mesh_cfg,
+        contacts=contacts,
+        logger=log,
+    )
 
     stats = _ObserverPacketStats()
-    modules = build_observer_modules(app, log, identity=identity, stats_provider=stats.live)
-    for mod in modules:
-        await mod.start()
+    mesh_started = asyncio.Event()
+
+    modules = build_observer_modules(
+        app,
+        log,
+        identity=identity,
+        stats_provider=stats.live,
+        mesh_node=node,
+        mesh_started=mesh_started,
+    )
 
     async def on_raw(pkt, raw: bytes) -> None:
         stats.bump_rx()
@@ -79,9 +102,18 @@ async def _run(config_path: Path) -> None:
                 log.exception("observer module failed: %s", type(mod).__name__)
 
     node.dispatcher.set_raw_packet_callback(on_raw)
+
+    async def _mesh_forever() -> None:
+        mesh_started.set()
+        await node.dispatcher.run_forever()
+
     log.info("Starting mesh observer (Ctrl+C to stop)")
+    mesh_task = asyncio.create_task(_mesh_forever(), name="pymc_observer_mesh")
+    await mesh_started.wait()
+    for mod in modules:
+        await mod.start()
     try:
-        await node.start()
+        await mesh_task
     finally:
         for mod in reversed(modules):
             try:

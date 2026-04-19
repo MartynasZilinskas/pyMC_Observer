@@ -18,9 +18,14 @@ dependencies = [
 dev = [
     "pytest>=8.0",
     "aiomqtt>=2.0.0",
+    "croniter>=2.0.0",
 ]
 mqtt = [
     "aiomqtt>=2.0.0",
+]
+repeater_telemetry = [
+    "aiomqtt>=2.0.0",
+    "croniter>=2.0.0",
 ]
 
 [project.scripts]

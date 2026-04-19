@@ -63,6 +63,17 @@ def _normalize_hex_public_key(pk: str) -> str:
     return s.upper()
 
 
+def build_repeater_contact_book(app: AppConfig) -> SimpleContactBook:
+    """Build a contact book from all **enabled** repeaters in ``app`` (for serve-time ``MeshNode``)."""
+    contacts: list[RepeaterContact] = []
+    for r in app.repeaters:
+        if not r.enabled:
+            continue
+        pk = _normalize_hex_public_key(r.public_key)
+        contacts.append(RepeaterContact(name=r.alias, public_key=pk, out_path=list(r.path)))
+    return SimpleContactBook(contacts)
+
+
 def resolve_repeater(app: AppConfig, selector: str) -> RepeaterConfig:
     sel = selector.strip()
     if not sel:
@@ -111,6 +122,111 @@ def _install_meshcore_stats_parser(node: MeshNode) -> None:
         return {"raw": st, "formatted": line, "type": "stats"}
 
     handler._parse_stats_response = types.MethodType(_patched, handler)
+
+
+_STATS_PARSER_ATTR = "_pymc_observer_meshcore_stats_parser"
+
+# Transient radio/stack races can surface unrelated protocol payloads (e.g. telemetry)
+# as the "status" response; brief pause then full retry usually succeeds.
+_REPEATER_STATUS_FETCH_MAX_ATTEMPTS = 3
+_REPEATER_STATUS_FETCH_RETRY_SLEEP_SEC = 5.0
+
+
+def ensure_meshcore_stats_parser(node: MeshNode) -> None:
+    """Install :func:`_install_meshcore_stats_parser` at most once per ``node`` instance."""
+    if getattr(node, _STATS_PARSER_ATTR, False):
+        return
+    _install_meshcore_stats_parser(node)
+    setattr(node, _STATS_PARSER_ATTR, True)
+
+
+async def fetch_repeater_status_for_contact(
+    node: MeshNode,
+    rep: RepeaterConfig,
+    *,
+    log: logging.Logger,
+) -> dict[str, Any]:
+    """Guest login + GET_STATUS using an already-started :class:`MeshNode` that lists this repeater."""
+    if not rep.enabled:
+        raise RepeaterStatusError(f"repeater {rep.alias!r} is disabled in config")
+    login_pw = rep.credentials.login_password()
+    pk = _normalize_hex_public_key(rep.public_key)
+    out_path: list[str | int] = list(rep.path)
+
+    last_err: str | None = None
+    login: dict[str, Any] = {}
+    proto: dict[str, Any] = {}
+
+    for attempt in range(1, _REPEATER_STATUS_FETCH_MAX_ATTEMPTS + 1):
+        login = await _send_login_with_path(node, rep.alias, login_pw, out_path)
+        if not login.get("success"):
+            last_err = str(login.get("reason", "login failed"))
+            if attempt < _REPEATER_STATUS_FETCH_MAX_ATTEMPTS:
+                log.warning(
+                    "repeater %s status fetch login failed (attempt %s/%s): %s; retrying in %ss",
+                    rep.alias,
+                    attempt,
+                    _REPEATER_STATUS_FETCH_MAX_ATTEMPTS,
+                    last_err,
+                    _REPEATER_STATUS_FETCH_RETRY_SLEEP_SEC,
+                )
+                await asyncio.sleep(_REPEATER_STATUS_FETCH_RETRY_SLEEP_SEC)
+            continue
+
+        proto = await _send_protocol_request_with_path(
+            node,
+            rep.alias,
+            REQ_TYPE_GET_STATUS,
+            b"",
+            out_path,
+            wait_timeout=15.0,
+        )
+        if not proto.get("success"):
+            last_err = str(proto.get("reason", "status request failed"))
+            if attempt < _REPEATER_STATUS_FETCH_MAX_ATTEMPTS:
+                log.warning(
+                    "repeater %s GET_STATUS failed (attempt %s/%s): %s; retrying in %ss",
+                    rep.alias,
+                    attempt,
+                    _REPEATER_STATUS_FETCH_MAX_ATTEMPTS,
+                    last_err,
+                    _REPEATER_STATUS_FETCH_RETRY_SLEEP_SEC,
+                )
+                await asyncio.sleep(_REPEATER_STATUS_FETCH_RETRY_SLEEP_SEC)
+            continue
+
+        stats = proto.get("parsed_data")
+        if not isinstance(stats, dict) or "batt_milli_volts" not in stats:
+            last_err = (
+                f"unexpected status payload: {proto.get('response')!r} / "
+                f"{proto.get('parsed_data')!r}"
+            )
+            if attempt < _REPEATER_STATUS_FETCH_MAX_ATTEMPTS:
+                log.warning(
+                    "repeater %s unexpected status payload (attempt %s/%s); retrying in %ss",
+                    rep.alias,
+                    attempt,
+                    _REPEATER_STATUS_FETCH_MAX_ATTEMPTS,
+                    _REPEATER_STATUS_FETCH_RETRY_SLEEP_SEC,
+                )
+                await asyncio.sleep(_REPEATER_STATUS_FETCH_RETRY_SLEEP_SEC)
+            continue
+
+        try:
+            logout = await node.send_logout(rep.alias)
+        except Exception as e:
+            log.debug("logout after status failed (ignored): %s", e)
+            logout = {"success": False, "reason": str(e)}
+        return {
+            "alias": rep.alias,
+            "public_key": pk,
+            "login": login,
+            "protocol": proto,
+            "stats": stats,
+            "logout": logout,
+        }
+
+    raise RepeaterStatusError(last_err or "repeater status failed after retries")
 
 
 async def _send_login_with_path(
@@ -265,7 +381,6 @@ async def fetch_repeater_status(
     rep = resolve_repeater(app, selector)
     if not rep.enabled:
         raise RepeaterStatusError(f"repeater {rep.alias!r} is disabled in config")
-    login_pw = rep.credentials.login_password()
 
     pk = _normalize_hex_public_key(rep.public_key)
     out_path: list[str | int] = list(rep.path)
@@ -282,46 +397,13 @@ async def fetch_repeater_status(
         contacts=book,
         logger=log,
     )
-    _install_meshcore_stats_parser(node)
+    ensure_meshcore_stats_parser(node)
 
     start_task = asyncio.create_task(node.start())
     await asyncio.sleep(0.15)
 
     try:
-        login = await _send_login_with_path(node, rep.alias, login_pw, out_path)
-        if not login.get("success"):
-            raise RepeaterStatusError(login.get("reason", "login failed"))
-
-        proto = await _send_protocol_request_with_path(
-            node,
-            rep.alias,
-            REQ_TYPE_GET_STATUS,
-            b"",
-            out_path,
-            wait_timeout=15.0,
-        )
-        if not proto.get("success"):
-            raise RepeaterStatusError(proto.get("reason", "status request failed"))
-
-        stats = proto.get("parsed_data")
-        if not isinstance(stats, dict) or "batt_milli_volts" not in stats:
-            raise RepeaterStatusError(
-                f"unexpected status payload: {proto.get('response')!r} / {proto.get('parsed_data')!r}"
-            )
-
-        try:
-            logout = await node.send_logout(rep.alias)
-        except Exception as e:
-            log.debug("logout after status failed (ignored): %s", e)
-            logout = {"success": False, "reason": str(e)}
-        return {
-            "alias": rep.alias,
-            "public_key": pk,
-            "login": login,
-            "protocol": proto,
-            "stats": stats,
-            "logout": logout,
-        }
+        return await fetch_repeater_status_for_contact(node, rep, log=log)
     finally:
         start_task.cancel()
         try:

@@ -37,6 +37,24 @@
             "audience": "mqtt-eu-v1.letsmesh.net"
           }
         ]
+      },
+      {
+        "type": "repeater_telemetry_mqtt",
+        "enabled": false,
+        "host": "telemetry-mqtt.example.com",
+        "port": 1883,
+        "useTls": false,
+        "username": "mesh_observer",
+        "password": "change-me",
+        "qos": 0,
+        "keepalive": 120,
+        "clientId": null,
+        "reconnectMinSec": 1.0,
+        "reconnectMaxSec": 60.0,
+        "cron": "0 * * * *",
+        "timezone": null,
+        "jitterMaxSec": 15.0,
+        "runOnStart": true
       }
     ]
   },

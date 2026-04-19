@@ -10,6 +10,7 @@ from pymc_observer.config import (
     ConfigError,
     LetsmeshModuleConfig,
     LoggingModuleConfig,
+    RepeaterTelemetryMqttModuleConfig,
     load_config_dict,
 )
 
@@ -242,3 +243,155 @@ def test_unknown_module_type():
                 "repeaters": [],
             }
         )
+
+
+def _sample_repeater():
+    return [
+        {
+            "enabled": True,
+            "alias": "r1",
+            "publicKey": "aa" * 32,
+            "credentials": {"guest": "pw"},
+        }
+    ]
+
+
+def test_repeater_telemetry_mqtt_parse():
+    app = load_config_dict(
+        {
+            "node": {},
+            "radio": {"driver": "sx1262", "profile": "waveshare"},
+            "service": {
+                "modules": [
+                    {
+                        "type": "repeater_telemetry_mqtt",
+                        "enabled": True,
+                        "host": "mqtt.example",
+                        "port": 1883,
+                        "username": "u",
+                        "password": "p",
+                        "cron": "*/15 * * * *",
+                        "jitterMaxSec": 2.5,
+                        "runOnStart": False,
+                    }
+                ]
+            },
+            "repeaters": _sample_repeater(),
+        }
+    )
+    m = app.service.modules[0]
+    assert isinstance(m, RepeaterTelemetryMqttModuleConfig)
+    assert m.host == "mqtt.example"
+    assert m.cron == "*/15 * * * *"
+    assert m.jitter_max_sec == 2.5
+    assert m.run_on_start is False
+
+
+def test_repeater_telemetry_mqtt_invalid_cron():
+    with pytest.raises(ConfigError, match="invalid cron"):
+        load_config_dict(
+            {
+                "node": {},
+                "radio": {"driver": "sx1262", "profile": "waveshare"},
+                "service": {
+                    "modules": [
+                        {
+                            "type": "repeater_telemetry_mqtt",
+                            "enabled": True,
+                            "host": "h",
+                            "port": 1883,
+                            "cron": "not-a-cron",
+                        }
+                    ]
+                },
+                "repeaters": _sample_repeater(),
+            }
+        )
+
+
+def test_repeater_telemetry_mqtt_unknown_timezone():
+    with pytest.raises(ConfigError, match="unknown timezone"):
+        load_config_dict(
+            {
+                "node": {},
+                "radio": {"driver": "sx1262", "profile": "waveshare"},
+                "service": {
+                    "modules": [
+                        {
+                            "type": "repeater_telemetry_mqtt",
+                            "enabled": True,
+                            "host": "h",
+                            "port": 1883,
+                            "cron": "0 * * * *",
+                            "timezone": "NoSuch/Zone_ever",
+                        }
+                    ]
+                },
+                "repeaters": _sample_repeater(),
+            }
+        )
+
+
+def test_repeater_telemetry_mqtt_enabled_requires_host():
+    with pytest.raises(ConfigError, match="host is required"):
+        load_config_dict(
+            {
+                "node": {},
+                "radio": {"driver": "sx1262", "profile": "waveshare"},
+                "service": {
+                    "modules": [
+                        {
+                            "type": "repeater_telemetry_mqtt",
+                            "enabled": True,
+                            "port": 1883,
+                            "cron": "0 * * * *",
+                        }
+                    ]
+                },
+                "repeaters": _sample_repeater(),
+            }
+        )
+
+
+def test_repeater_telemetry_mqtt_enabled_requires_repeater():
+    with pytest.raises(ConfigError, match="At least one enabled repeater"):
+        load_config_dict(
+            {
+                "node": {},
+                "radio": {"driver": "sx1262", "profile": "waveshare"},
+                "service": {
+                    "modules": [
+                        {
+                            "type": "repeater_telemetry_mqtt",
+                            "enabled": True,
+                            "host": "h",
+                            "port": 1883,
+                            "cron": "0 * * * *",
+                        }
+                    ]
+                },
+                "repeaters": [],
+            }
+        )
+
+
+def test_repeater_telemetry_mqtt_disabled_skips_cron_validation():
+    app = load_config_dict(
+        {
+            "node": {},
+            "radio": {"driver": "sx1262", "profile": "waveshare"},
+            "service": {
+                "modules": [
+                    {
+                        "type": "repeater_telemetry_mqtt",
+                        "enabled": False,
+                        "host": "",
+                        "cron": "",
+                    }
+                ]
+            },
+            "repeaters": [],
+        }
+    )
+    assert isinstance(app.service.modules[0], RepeaterTelemetryMqttModuleConfig)
+    assert app.service.modules[0].enabled is False

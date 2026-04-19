@@ -6,8 +6,10 @@ import json
 import os
 import re
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Mapping
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pymc_core.protocol.utils import PAYLOAD_TYPES
 
@@ -63,7 +65,28 @@ class LetsmeshModuleConfig:
     disallowed_packet_type_codes: frozenset[int] = field(default_factory=frozenset)
 
 
-ServiceModuleConfig = LoggingModuleConfig | LetsmeshModuleConfig
+@dataclass
+class RepeaterTelemetryMqttModuleConfig:
+    """Poll configured repeaters on a cron schedule and publish status over TCP MQTT."""
+
+    enabled: bool = True
+    host: str = ""
+    port: int = 1883
+    username: str = ""
+    password: str = ""
+    qos: int = 0
+    keepalive: int = 120
+    client_id: str | None = None
+    use_tls: bool = False
+    reconnect_min_sec: float = 1.0
+    reconnect_max_sec: float = 60.0
+    cron: str = ""
+    timezone: str | None = None  # IANA name; None = UTC
+    jitter_max_sec: float = 0.0
+    run_on_start: bool = True
+
+
+ServiceModuleConfig = LoggingModuleConfig | LetsmeshModuleConfig | RepeaterTelemetryMqttModuleConfig
 
 
 @dataclass
@@ -418,8 +441,12 @@ def _parse_modules_list(raw: Any, where: str) -> list[ServiceModuleConfig]:
             out.append(LoggingModuleConfig(enabled=bool(mm.get("enabled", True))))
         elif t == "letsmesh":
             out.append(_parse_letsmesh_module(mm, f"{where}[{i}]"))
+        elif t == "repeater_telemetry_mqtt":
+            out.append(_parse_repeater_telemetry_mqtt_module(mm, f"{where}[{i}]"))
         else:
-            raise ConfigError(f"{where}[{i}].type must be 'logging' or 'letsmesh', got {t!r}")
+            raise ConfigError(
+                f"{where}[{i}].type must be 'logging', 'letsmesh', or 'repeater_telemetry_mqtt', got {t!r}"
+            )
     return out
 
 
@@ -545,11 +572,104 @@ def _parse_letsmesh_module(m: Mapping[str, Any], where: str) -> LetsmeshModuleCo
     )
 
 
+def _require_croniter(where: str) -> Any:
+    try:
+        from croniter import croniter  # noqa: PLC0415
+    except ImportError as e:  # pragma: no cover
+        raise ConfigError(
+            f"{where}: repeater_telemetry_mqtt requires optional dependency croniter. "
+            "Install with: uv sync --extra repeater_telemetry"
+        ) from e
+    return croniter
+
+
+def _validate_cron_expression(croniter_cls: Any, expr: str, where: str) -> None:
+    s = expr.strip()
+    if not s:
+        raise ConfigError(f"{where}: cron must be a non-empty string")
+    try:
+        croniter_cls(s, datetime.now(timezone.utc))
+    except (KeyError, ValueError) as e:
+        raise ConfigError(f"{where}: invalid cron expression {s!r}: {e}") from e
+
+
+def _parse_repeater_telemetry_mqtt_module(m: Mapping[str, Any], where: str) -> RepeaterTelemetryMqttModuleConfig:
+    enabled = bool(m.get("enabled", True))
+    host = str(m.get("host", "")).strip()
+    port = _mqtt_int_field(m, "port", default=1883, where=where)
+    if not (1 <= port <= 65535):
+        raise ConfigError(f"{where}: port must be between 1 and 65535")
+    username = str(m.get("username", "")).strip() if m.get("username") is not None else ""
+    password = str(m.get("password", "")) if m.get("password") is not None else ""
+    qos = _mqtt_int_field(m, "qos", default=0, where=where)
+    if qos not in (0, 1, 2):
+        raise ConfigError(f"{where}: qos must be 0, 1, or 2")
+    keepalive = _mqtt_int_field(m, "keepalive", default=120, where=where)
+    if keepalive < 5:
+        raise ConfigError(f"{where}: keepalive must be >= 5")
+    client_id = _mqtt_opt_str(m, ("clientId", "client_id"))
+    use_tls = bool(m.get("useTls", m.get("use_tls", False)))
+    rmin = float(m.get("reconnectMinSec", m.get("reconnect_min_sec", 1.0)))
+    rmax = float(m.get("reconnectMaxSec", m.get("reconnect_max_sec", 60.0)))
+    if rmin <= 0 or rmax <= 0 or rmin > rmax:
+        raise ConfigError(f"{where}: reconnectMinSec/reconnectMaxSec must be positive and min <= max")
+    cron_raw = _mqtt_first_str(m, ("cron",))
+    tz_raw = _mqtt_opt_str(m, ("timezone", "time_zone", "timeZone"))
+    tz_norm = tz_raw.strip() if tz_raw else None
+    if tz_norm == "":
+        tz_norm = None
+    jraw = m.get("jitterMaxSec", m.get("jitter_max_sec", 0.0))
+    if isinstance(jraw, bool):
+        raise ConfigError(f"{where}: jitterMaxSec must be a number, not bool")
+    jitter_max_sec = float(jraw) if jraw is not None else 0.0
+    if jitter_max_sec < 0:
+        raise ConfigError(f"{where}: jitterMaxSec must be >= 0")
+    run_on_start = bool(m.get("runOnStart", m.get("run_on_start", True)))
+
+    if enabled:
+        if not host:
+            raise ConfigError(f"{where}: host is required when repeater_telemetry_mqtt is enabled")
+        croniter_cls = _require_croniter(where)
+        _validate_cron_expression(croniter_cls, cron_raw, f"{where}.cron")
+        if tz_norm is not None:
+            try:
+                ZoneInfo(tz_norm)
+            except ZoneInfoNotFoundError as e:
+                raise ConfigError(f"{where}: unknown timezone {tz_norm!r}") from e
+
+    return RepeaterTelemetryMqttModuleConfig(
+        enabled=enabled,
+        host=host,
+        port=port,
+        username=username,
+        password=password,
+        qos=qos,
+        keepalive=keepalive,
+        client_id=client_id,
+        use_tls=use_tls,
+        reconnect_min_sec=rmin,
+        reconnect_max_sec=rmax,
+        cron=cron_raw.strip() if cron_raw else "",
+        timezone=tz_norm,
+        jitter_max_sec=jitter_max_sec,
+        run_on_start=run_on_start,
+    )
+
+
+def _enabled_repeater_count(app: AppConfig) -> int:
+    return sum(1 for r in app.repeaters if r.enabled)
+
+
 def _validate_app_config(app: AppConfig) -> None:
     if any(isinstance(m, LetsmeshModuleConfig) and m.enabled for m in app.service.modules):
         if not app.node.iata:
             raise ConfigError(
                 "node.iata is required (three letters, e.g. LAX) when an enabled letsmesh module is configured"
+            )
+    if any(isinstance(m, RepeaterTelemetryMqttModuleConfig) and m.enabled for m in app.service.modules):
+        if _enabled_repeater_count(app) == 0:
+            raise ConfigError(
+                "At least one enabled repeater is required when repeater_telemetry_mqtt is enabled"
             )
 
 
