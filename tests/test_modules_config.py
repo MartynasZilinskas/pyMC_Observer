@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import pytest
 
+from pymc_core.protocol.utils import PAYLOAD_TYPES
+
 from pymc_observer.config import (
     ConfigError,
     LetsmeshModuleConfig,
@@ -143,6 +145,76 @@ def test_letsmesh_enabled_requires_iata():
                 "node": {},
                 "radio": {"driver": "sx1262", "profile": "waveshare"},
                 "service": {"modules": [{"type": "letsmesh", "enabled": True}]},
+                "repeaters": [],
+            }
+        )
+
+
+def test_letsmesh_firmware_version_optional():
+    app = load_config_dict(
+        {
+            "node": {"iata": "lax"},
+            "radio": {"driver": "sx1262", "profile": "waveshare"},
+            "service": {
+                "modules": [
+                    {
+                        "type": "letsmesh",
+                        "enabled": True,
+                        "firmwareVersion": "2.4.1",
+                    }
+                ]
+            },
+            "repeaters": [],
+        }
+    )
+    m = app.service.modules[0]
+    assert isinstance(m, LetsmeshModuleConfig)
+    assert m.firmware_version == "2.4.1"
+
+
+def test_letsmesh_status_interval_model_disallowed_types():
+    app = load_config_dict(
+        {
+            "node": {"iata": "lax"},
+            "radio": {"driver": "sx1262", "profile": "waveshare"},
+            "service": {
+                "modules": [
+                    {
+                        "type": "letsmesh",
+                        "enabled": True,
+                        "statusInterval": 120,
+                        "model": "CustomObserver",
+                        "disallowedPacketTypes": ["ADVERT", "REQ", "not_a_real_type"],
+                    }
+                ]
+            },
+            "repeaters": [],
+        }
+    )
+    m = app.service.modules[0]
+    assert isinstance(m, LetsmeshModuleConfig)
+    assert m.status_interval == 120
+    assert m.model == "CustomObserver"
+    name_to_code = {name.upper(): code for code, name in PAYLOAD_TYPES.items()}
+    assert name_to_code["ADVERT"] in m.disallowed_packet_type_codes
+    assert name_to_code["REQ"] in m.disallowed_packet_type_codes
+
+
+def test_letsmesh_disallowed_packet_types_must_be_strings():
+    with pytest.raises(ConfigError, match="disallowedPacketTypes"):
+        load_config_dict(
+            {
+                "node": {"iata": "lax"},
+                "radio": {"driver": "sx1262", "profile": "waveshare"},
+                "service": {
+                    "modules": [
+                        {
+                            "type": "letsmesh",
+                            "enabled": True,
+                            "disallowedPacketTypes": [1],
+                        }
+                    ]
+                },
                 "repeaters": [],
             }
         )

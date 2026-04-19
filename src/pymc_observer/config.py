@@ -9,6 +9,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Mapping
 
+from pymc_core.protocol.utils import PAYLOAD_TYPES
+
 _HOP_RE = re.compile(r"^[0-9A-Fa-f]{2}$")
 _IATA_RE = re.compile(r"^[A-Z]{3}$")
 # Ed25519 public key hex (32 bytes) for optional LetsMesh JWT ``owner`` claim
@@ -53,6 +55,12 @@ class LetsmeshModuleConfig:
     # Optional MeshCore MQTT JWT claims (LetsMesh / meshcore-ha convention)
     owner_public_key: str | None = None  # 64 hex chars → payload key ``owner``
     owner_email: str | None = None  # contact → payload key ``email``
+    # Repeater-aligned LetsMesh behaviour
+    status_interval: int = 300  # seconds; 0 disables periodic status (initial online still sent)
+    model: str = "pyMC-Observer"
+    # LetsMesh status ``firmware_version`` (optional; see README — map UIs expect MeshCore-like labels)
+    firmware_version: str | None = None
+    disallowed_packet_type_codes: frozenset[int] = field(default_factory=frozenset)
 
 
 ServiceModuleConfig = LoggingModuleConfig | LetsmeshModuleConfig
@@ -415,6 +423,26 @@ def _parse_modules_list(raw: Any, where: str) -> list[ServiceModuleConfig]:
     return out
 
 
+def _parse_disallowed_packet_types(raw: Any, where: str) -> frozenset[int]:
+    """Map payload type names (``REQ``, ``ADVERT``, …) to wire codes; unknown names ignored."""
+    if raw is None:
+        return frozenset()
+    if not isinstance(raw, list):
+        raise ConfigError(f"{where}.disallowedPacketTypes must be a JSON array")
+    type_name_map = {name.upper(): code for code, name in PAYLOAD_TYPES.items()}
+    out: set[int] = set()
+    for i, item in enumerate(raw):
+        if not isinstance(item, str):
+            raise ConfigError(f"{where}.disallowedPacketTypes[{i}] must be a string")
+        name = item.strip().upper()
+        if not name:
+            continue
+        code = type_name_map.get(name)
+        if code is not None:
+            out.add(code)
+    return frozenset(out)
+
+
 def _parse_letsmesh_brokers(raw: Any, where: str) -> tuple[LetsmeshBrokerConfig, ...]:
     """Parse ``brokers`` array; omit key to keep :data:`DEFAULT_LETSMESH_BROKERS`."""
     if raw is None:
@@ -479,6 +507,25 @@ def _parse_letsmesh_module(m: Mapping[str, Any], where: str) -> LetsmeshModuleCo
         if "@" not in owner_email_raw:
             raise ConfigError(f"{where}: ownerEmail / email must look like an email address")
         owner_email = owner_email_raw
+    _raw_si = m.get("statusInterval", m.get("status_interval", 300))
+    if _raw_si is None:
+        status_interval = 300
+    elif isinstance(_raw_si, bool):
+        raise ConfigError(f"{where}: statusInterval must be an integer, not bool")
+    elif isinstance(_raw_si, (int, float)):
+        status_interval = int(_raw_si)
+    else:
+        raise ConfigError(f"{where}: statusInterval must be an integer")
+    if status_interval < 0:
+        raise ConfigError(f"{where}: statusInterval must be >= 0")
+    model_raw = _mqtt_opt_str(m, ("model",))
+    model = (model_raw.strip() if model_raw else "") or "pyMC-Observer"
+    disallowed = _parse_disallowed_packet_types(
+        m.get("disallowedPacketTypes", m.get("disallowed_packet_types")),
+        where,
+    )
+    fw_raw = _mqtt_opt_str(m, ("firmwareVersion", "firmware_version"))
+    fw_opt: str | None = fw_raw.strip() if fw_raw else None
     return LetsmeshModuleConfig(
         enabled=enabled,
         qos=qos,
@@ -491,6 +538,10 @@ def _parse_letsmesh_module(m: Mapping[str, Any], where: str) -> LetsmeshModuleCo
         brokers=brokers,
         owner_public_key=owner_public_key,
         owner_email=owner_email,
+        status_interval=status_interval,
+        model=model,
+        firmware_version=fw_opt,
+        disallowed_packet_type_codes=disallowed,
     )
 
 

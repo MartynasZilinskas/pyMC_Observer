@@ -16,9 +16,8 @@ def test_companion_identity_packet_is_signed_advert_with_chat_flag() -> None:
 
     assert d["type"] == "PACKET"
     assert d["packet_type"] == "4"
-    assert d["packet_type_name"] == "ADVERT"
     assert d["origin"] == "my-observer"
-    assert d["origin_id"] == pk
+    assert d["origin_id"] == pk.upper()
 
     raw = bytes.fromhex(d["raw"])
     pkt = Packet()

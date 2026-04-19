@@ -6,7 +6,9 @@ import argparse
 import asyncio
 import logging
 import sys
+import time
 from pathlib import Path
+from typing import Any
 
 from pymc_core.node.node import MeshNode
 
@@ -15,6 +17,24 @@ from pymc_observer.events import build_packet_event
 from pymc_observer.identity_store import load_or_create_local_identity, resolve_identity_path
 from pymc_observer.modules.factory import build_observer_modules
 from pymc_observer.radio import build_sx1262_radio
+
+
+class _ObserverPacketStats:
+    __slots__ = ("_t0", "_rx")
+
+    def __init__(self) -> None:
+        self._t0 = time.time()
+        self._rx = 0
+
+    def bump_rx(self) -> None:
+        self._rx += 1
+
+    def live(self) -> dict[str, Any]:
+        return {
+            "uptime_secs": int(time.time() - self._t0),
+            "packets_sent": 0,
+            "packets_received": self._rx,
+        }
 
 
 def _setup_logging(level: str) -> None:
@@ -39,11 +59,13 @@ async def _run(config_path: Path) -> None:
     mesh_cfg = mesh_node_config_dict(app)
     node = MeshNode(radio=radio, local_identity=identity, config=mesh_cfg, logger=log)
 
-    modules = build_observer_modules(app, log, identity=identity)
+    stats = _ObserverPacketStats()
+    modules = build_observer_modules(app, log, identity=identity, stats_provider=stats.live)
     for mod in modules:
         await mod.start()
 
     async def on_raw(pkt, raw: bytes) -> None:
+        stats.bump_rx()
         event = build_packet_event(
             pkt,
             raw,

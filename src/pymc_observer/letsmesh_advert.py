@@ -4,8 +4,9 @@ MeshCore advertisement app data uses ``ADVERT_FLAG_IS_CHAT_NODE`` for companion-
 LetsMesh / ``meshcore-decoder`` derive the displayed role from decoded ADVERT payloads, not
 from the small MQTT ``status`` JSON.
 
-This module only builds in-memory packet bytes and a JSON envelope matching
-:class:`pymc_observer.events.PacketEvent` ``to_packet_dict()`` — nothing is sent on LoRa.
+This module only builds in-memory packet bytes and a repeater-style MQTT JSON envelope
+(via :func:`pymc_observer.letsmesh_packet_record.letsmesh_mqtt_payload_from_event`) —
+nothing is sent on LoRa.
 """
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ from pymc_core.protocol.packet import Packet
 from pymc_core.protocol.packet_builder import PacketBuilder
 
 from pymc_observer.events import build_packet_event
+from pymc_observer.letsmesh_packet_record import letsmesh_mqtt_payload_from_event
 
 
 def build_letsmesh_companion_identity_packet_dict(
@@ -40,4 +42,4 @@ def build_letsmesh_companion_identity_packet_dict(
     pkt = Packet()
     pkt.read_from(raw)
     event = build_packet_event(pkt, raw, origin=origin, origin_id=origin_id)
-    return event.to_packet_dict()
+    return letsmesh_mqtt_payload_from_event(event, origin_id_upper=origin_id.strip().upper())

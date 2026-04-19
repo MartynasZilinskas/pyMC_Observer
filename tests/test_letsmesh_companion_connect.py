@@ -8,7 +8,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 from pymc_core.protocol import LocalIdentity
 
-from pymc_observer.config import LetsmeshModuleConfig
+from pymc_observer.config import AppConfig, LetsmeshModuleConfig, NodeConfig, RadioConfig, ServiceConfig
+from pymc_observer.letsmesh_node_info import build_letsmesh_publish_context
 from pymc_observer.modules.letsmesh import LetsmeshRelayModule
 
 
@@ -17,6 +18,13 @@ def test_letsmesh_publishes_companion_advert_after_connect() -> None:
     log = MagicMock()
     identity = LocalIdentity()
     pk = identity.get_public_key().hex()
+    app = AppConfig(
+        node=NodeConfig(name="companion-node", iata="LAX"),
+        radio=RadioConfig(),
+        service=ServiceConfig(modules=[]),
+        repeaters=[],
+    )
+    ctx = build_letsmesh_publish_context(app, cfg, app_version="0.test")
     mod = LetsmeshRelayModule(
         cfg,
         log,
@@ -24,6 +32,8 @@ def test_letsmesh_publishes_companion_advert_after_connect() -> None:
         iata="LAX",
         public_key_hex=pk,
         node_name="companion-node",
+        publish_context=ctx,
+        stats_provider=None,
     )
 
     published: list[tuple[str, bytes]] = []
@@ -52,11 +62,11 @@ def test_letsmesh_publishes_companion_advert_after_connect() -> None:
 
     asyncio.run(_body())
 
-    expect_packets = f"meshcore/LAX/{pk}/packets"
+    expect_packets = f"meshcore/LAX/{pk.upper()}/packets"
     packet_bodies = [json.loads(p.decode()) for t, p in published if t == expect_packets]
     assert any(
-        b.get("packet_type_name") == "ADVERT"
+        b.get("packet_type") == "4"
         and b.get("origin") == "companion-node"
-        and b.get("origin_id") == pk
+        and b.get("origin_id") == pk.upper()
         for b in packet_bodies
     )

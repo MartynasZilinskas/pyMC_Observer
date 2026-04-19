@@ -8,15 +8,29 @@ import ssl
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from pymc_core.protocol import LocalIdentity
+from pymc_core.protocol.constants import PH_TYPE_SHIFT
+from pymc_core.protocol.utils import PAYLOAD_TYPES
 
-from pymc_observer.config import LetsmeshModuleConfig
+from pymc_observer.config import AppConfig, LetsmeshModuleConfig, NodeConfig, RadioConfig, ServiceConfig
 from pymc_observer.events import build_packet_event
+from pymc_observer.letsmesh_node_info import build_letsmesh_publish_context
 from pymc_observer.modules.letsmesh import LetsmeshRelayModule
 
 
+def _ctx_for(cfg: LetsmeshModuleConfig, *, node_name: str = "relay-test"):
+    app = AppConfig(
+        node=NodeConfig(name=node_name, iata="LAX"),
+        radio=RadioConfig(),
+        service=ServiceConfig(modules=[]),
+        repeaters=[],
+    )
+    return app, build_letsmesh_publish_context(app, cfg, app_version="0.test")
+
+
 class _FakePkt:
-    def __init__(self) -> None:
-        self.header = 0x11
+    def __init__(self, *, payload_type: int = 0, route: int = 1) -> None:
+        ver = 0
+        self.header = (payload_type << PH_TYPE_SHIFT) | (ver << 6) | route
         self.payload = bytearray()
         self._rssi = None
         self._snr = None
@@ -30,6 +44,7 @@ class _FakePkt:
 
 def test_letsmesh_publishes_to_dual_stack():
     cfg = LetsmeshModuleConfig(enabled=True, queue_max=10)
+    app, ctx = _ctx_for(cfg)
     log = MagicMock()
     identity = LocalIdentity()
     pk = identity.get_public_key().hex()
@@ -39,7 +54,9 @@ def test_letsmesh_publishes_to_dual_stack():
         identity=identity,
         iata="LAX",
         public_key_hex=pk,
-        node_name="relay-test",
+        node_name=app.node.name,
+        publish_context=ctx,
+        stats_provider=None,
     )
 
     published: list[tuple[str, bytes]] = []
@@ -71,7 +88,7 @@ def test_letsmesh_publishes_to_dual_stack():
 
     asyncio.run(_body())
 
-    expect_topic = f"meshcore/LAX/{pk}/packets"
+    expect_topic = f"meshcore/LAX/{pk.upper()}/packets"
     assert published
     for t, _ in published:
         if t == expect_topic:
@@ -82,14 +99,16 @@ def test_letsmesh_publishes_to_dual_stack():
     payloads = [p for t, p in published if t == expect_topic]
     assert payloads
     bodies = [json.loads(p.decode()) for p in payloads]
-    assert any(b.get("origin") == "relay-test" and b.get("packet_type_name") == "ADVERT" for b in bodies)
+    assert any(b.get("origin") == "relay-test" and b.get("packet_type") == "4" for b in bodies)
     assert any(b.get("origin") == "o" for b in bodies)
     assert all(b["type"] == "PACKET" for b in bodies)
+    assert all("score" in b and "duration" in b for b in bodies)
 
 
 def test_letsmesh_mqtt_username_is_v1_prefixed_pubkey():
     """meshcore-mqtt-broker expects ``v1_<64-HEX-UPPERCASE-PUBKEY>`` as MQTT username."""
     cfg = LetsmeshModuleConfig(enabled=True, queue_max=10)
+    app, ctx = _ctx_for(cfg)
     log = MagicMock()
     identity = LocalIdentity()
     pk = identity.get_public_key().hex()
@@ -100,6 +119,8 @@ def test_letsmesh_mqtt_username_is_v1_prefixed_pubkey():
         iata="LAX",
         public_key_hex=pk,
         node_name="relay-test",
+        publish_context=ctx,
+        stats_provider=None,
     )
     client_kwargs: list[dict] = []
 
@@ -124,6 +145,7 @@ def test_letsmesh_mqtt_username_is_v1_prefixed_pubkey():
 
 def test_letsmesh_drops_when_queue_full():
     cfg = LetsmeshModuleConfig(enabled=True, queue_max=1)
+    app, ctx = _ctx_for(cfg)
     log = MagicMock()
     identity = LocalIdentity()
     pk = identity.get_public_key().hex()
@@ -134,9 +156,38 @@ def test_letsmesh_drops_when_queue_full():
         iata="LAX",
         public_key_hex=pk,
         node_name="relay-test",
+        publish_context=ctx,
+        stats_provider=None,
     )
-    mod._queue.put_nowait([("meshcore/LAX/%s/packets" % pk, b"x")])
+    mod._queue.put_nowait([(f"meshcore/LAX/{pk.upper()}/packets", b"x")])
     pkt = _FakePkt()
     ev = build_packet_event(pkt, b"\x01", origin="o", origin_id=pk)
     asyncio.run(mod.handle_packet(ev))
     assert mod._queue.qsize() == 1
+
+
+def test_letsmesh_skips_disallowed_packet_type():
+    advert_code = next(code for code, name in PAYLOAD_TYPES.items() if name == "ADVERT")
+    cfg = LetsmeshModuleConfig(
+        enabled=True,
+        queue_max=10,
+        disallowed_packet_type_codes=frozenset({advert_code}),
+    )
+    app, ctx = _ctx_for(cfg)
+    log = MagicMock()
+    identity = LocalIdentity()
+    pk = identity.get_public_key().hex()
+    mod = LetsmeshRelayModule(
+        cfg,
+        log,
+        identity=identity,
+        iata="LAX",
+        public_key_hex=pk,
+        node_name="relay-test",
+        publish_context=ctx,
+        stats_provider=None,
+    )
+    pkt = _FakePkt(payload_type=4)
+    ev = build_packet_event(pkt, b"\x01", origin="o", origin_id=pk)
+    asyncio.run(mod.handle_packet(ev))
+    assert mod._queue.empty()

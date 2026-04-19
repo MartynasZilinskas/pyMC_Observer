@@ -20,6 +20,9 @@
         "type": "letsmesh",
         "enabled": false,
         "keepalive": 120,
+        "statusInterval": 300,
+        "model": "pyMC-Observer",
+        "disallowedPacketTypes": [],
         "ownerPublicKey": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
         "ownerEmail": "observer-owner@example.com",
         "brokers": [
