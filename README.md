@@ -68,6 +68,68 @@ uv run mc-observer repeaters list
 uv run mc-observer-serve
 ```
 
+## systemd (Linux): install, boot, enable / disable
+
+Use the unit in [`systemd/pymc-observer.service`](systemd/pymc-observer.service). **`WantedBy=multi-user.target`** means the service is started at boot **after** you run **`systemctl enable`** (it is not enabled until you do).
+
+1. **Prepare install directory and venv** (adjust paths to match your clone):
+
+   ```bash
+   sudo install -d -o root -g root -m 0755 /opt/pyMC_Observer
+   sudo rsync -a ./ /opt/pyMC_Observer/   # or git clone there
+   cd /opt/pyMC_Observer && uv sync --extra dev --extra mqtt
+   ```
+
+2. **Config and optional identity** (example):
+
+   ```bash
+   sudo install -d -m 0750 -o root -g root /etc/pymc-observer
+   sudo install -m 0640 config.json /etc/pymc-observer/config.json
+   ```
+
+3. **Dedicated user (recommended)** so the unit does not run as root. Uncomment `User=` / `Group=` in the unit file after creating the user and granting access to the config directory and SPI/radio device (often `dialout`, `spi`, or udev rules for your HAT):
+
+   ```bash
+   sudo useradd -r -s /usr/sbin/nologin -d /var/lib/pymc-observer pymc-observer
+   sudo chown -R pymc-observer:pymc-observer /etc/pymc-observer /var/lib/pymc-observer
+   ```
+
+4. **Install and enable the unit** (edit `WorkingDirectory`, `ExecStart`, and `Environment=MC_OBSERVER_CONFIG=` in the file if your paths differ):
+
+   ```bash
+   sudo cp systemd/pymc-observer.service /etc/systemd/system/pymc-observer.service
+   sudo nano /etc/systemd/system/pymc-observer.service   # set paths, User=/Group=
+   sudo systemctl daemon-reload
+   sudo systemctl enable pymc-observer.service
+   sudo systemctl start pymc-observer.service
+   ```
+
+   **`enable`** registers the unit for **multi-user.target**, so it **starts on every reboot**. **`start`** runs it now.
+
+5. **Common commands**
+
+   | Action | Command |
+   |--------|---------|
+   | Status | `sudo systemctl status pymc-observer.service` |
+   | Stop | `sudo systemctl stop pymc-observer.service` |
+   | Start | `sudo systemctl start pymc-observer.service` |
+   | Restart | `sudo systemctl restart pymc-observer.service` |
+   | Disable boot + stop | `sudo systemctl disable --now pymc-observer.service` |
+   | Enable boot only (already running) | `sudo systemctl enable pymc-observer.service` |
+   | Re-enable after disable | `sudo systemctl enable --now pymc-observer.service` |
+   | Logs (follow) | `sudo journalctl -u pymc-observer.service -f` |
+
+   **`disable`** removes the service from the default boot transaction; use **`disable --now`** to stop it immediately as well.
+
+6. **Overrides without editing the main file** (optional):
+
+   ```bash
+   sudo systemctl edit pymc-observer.service
+   # Add [Service] Environment=MC_OBSERVER_CONFIG=/other/path.json etc.
+   sudo systemctl daemon-reload
+   sudo systemctl restart pymc-observer.service
+   ```
+
 ## Development
 
 ```bash

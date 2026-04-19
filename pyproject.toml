@@ -36,7 +36,7 @@ mc-observer-serve = "pymc_observer.service:main"
 packages = ["src/pymc_observer"]
 
 [tool.hatch.build.targets.sdist]
-include = ["src/pymc_observer", "README.md", "config", "NON_COMPANION_MQTT_RELAY.md"]
+include = ["src/pymc_observer", "README.md", "config", "systemd", "NON_COMPANION_MQTT_RELAY.md"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

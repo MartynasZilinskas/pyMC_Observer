@@ -1,0 +1,35 @@
+[Unit]
+Description=pyMC Observer — MeshCore LoRa observer (mc-observer-serve)
+Documentation=https://github.com/rightup/pyMC_Observer
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+
+# Set to the account that should own the radio device (SPI); create if needed:
+#   sudo useradd -r -s /usr/sbin/nologin -d /var/lib/pymc-observer pymc-observer
+# Uncomment and adjust after copying to /etc/systemd/system/:
+#User=pymc-observer
+#Group=pymc-observer
+
+# Clone path and venv (run `uv sync` in WorkingDirectory first):
+WorkingDirectory=/opt/pyMC_Observer
+ExecStart=/opt/pyMC_Observer/.venv/bin/mc-observer-serve
+
+# Or with uv (no venv): ExecStart=/usr/local/bin/uv run --frozen --directory /opt/pyMC_Observer mc-observer-serve
+
+Environment=MC_OBSERVER_CONFIG=/etc/pymc-observer/config.json
+
+# Optional: identity path if not using defaults
+#Environment=MC_OBSERVER_IDENTITY=/var/lib/pymc-observer/identity
+
+Restart=on-failure
+RestartSec=5
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=pymc-observer
+
+[Install]
+WantedBy=multi-user.target
