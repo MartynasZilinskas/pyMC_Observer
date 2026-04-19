@@ -1,4 +1,4 @@
-"""CLI: ``mc-observer`` — config-driven repeater helpers (skeleton + list/show)."""
+"""CLI: ``mc-observer`` — config-driven repeater helpers (list/show/status)."""
 
 from __future__ import annotations
 
@@ -7,7 +7,12 @@ import sys
 from pathlib import Path
 
 from pymc_observer.config import ConfigError, default_config_path, load_config_path
-from pymc_observer.formatting import format_repeater_detail, format_repeater_line
+from pymc_observer.formatting import (
+    format_repeater_detail,
+    format_repeater_line,
+    format_repeater_status_report,
+)
+from pymc_observer.repeater_status import RepeaterStatusError, run_repeater_status_sync
 
 
 def _load_app(config: Path | None):
@@ -42,7 +47,7 @@ def _cmd_repeaters_show(app, selector: str) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(
         prog="mc-observer",
-        description="Mesh observer CLI (repeater registry and future status/telemetry).",
+        description="Mesh observer CLI (repeater registry, status, future telemetry).",
     )
     parser.add_argument(
         "--config",
@@ -64,7 +69,7 @@ def main() -> None:
 
     p_status = rep_sub.add_parser(
         "status",
-        help="Fetch repeater status from the mesh (not implemented in this skeleton)",
+        help="Guest login + MeshCore GET_STATUS (decoded stats; requires radio hardware)",
     )
     p_status.add_argument("selector")
 
@@ -90,8 +95,27 @@ def main() -> None:
     elif args.repeater_command == "show":
         _cmd_repeaters_show(app, args.selector)
     elif args.repeater_command == "status":
-        print("status: not implemented yet (requires live MeshNode session)", file=sys.stderr)
-        sys.exit(3)
+        try:
+            result = run_repeater_status_sync(app, args.selector)
+        except RepeaterStatusError as e:
+            print(str(e), file=sys.stderr)
+            sys.exit(3)
+        except RuntimeError as e:
+            print(str(e), file=sys.stderr)
+            sys.exit(3)
+        stats = result["stats"]
+        print(
+            format_repeater_status_report(
+                stats,
+                alias=str(result.get("alias", "")),
+                public_key=str(result.get("public_key", "")),
+            )
+        )
+        login = result.get("login") or {}
+        proto = result.get("protocol") or {}
+        print("")
+        print(f"login rtt_ms: {login.get('rtt_ms')}  {login.get('reason', '')}")
+        print(f"status rtt_ms: {proto.get('rtt_ms')}  {proto.get('reason', '')}")
     elif args.repeater_command == "telemetry":
         print("telemetry: not implemented yet (requires live MeshNode session)", file=sys.stderr)
         sys.exit(3)

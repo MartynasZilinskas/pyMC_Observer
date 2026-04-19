@@ -46,8 +46,43 @@ class ServiceConfig:
 
 @dataclass
 class RepeaterCredentials:
+    """Wire password for MeshCore repeater login (one string per attempt; may be empty).
+
+    JSON precedence for :meth:`login_password`:
+
+    1. If the ``password`` key is present, its value (after normalisation) is always sent,
+       including empty string (blank login / ACL-only behaviour on the repeater).
+    2. Else if the ``guest`` key is present, that value is sent (may be empty).
+    3. Else if the ``admin`` key is present, that value is sent.
+    4. Else send ``""``.
+
+    Legacy configs often set only ``guest`` / ``admin``; those continue to work.
+    """
+
+    explicit_password: str | None = None
     guest: str = ""
     admin: str = ""
+    guest_key_present: bool = False
+    admin_key_present: bool = False
+
+    def login_password(self) -> str:
+        if self.explicit_password is not None:
+            return self.explicit_password
+        if self.guest_key_present:
+            return self.guest
+        if self.admin_key_present:
+            return self.admin
+        return ""
+
+    def login_password_source(self) -> str:
+        """Where :meth:`login_password` comes from (for display)."""
+        if self.explicit_password is not None:
+            return "password"
+        if self.guest_key_present:
+            return "guest"
+        if self.admin_key_present:
+            return "admin"
+        return "default"
 
 
 @dataclass
@@ -81,9 +116,29 @@ def _parse_credentials(raw: Any) -> RepeaterCredentials:
     if raw is None:
         return RepeaterCredentials()
     m = _require_mapping(raw, "credentials")
+
+    def _norm_value(key: str) -> tuple[str, bool]:
+        if key not in m:
+            return "", False
+        v = m.get(key)
+        s = "" if v is None else str(v).strip()
+        return s, True
+
+    guest, guest_key_present = _norm_value("guest")
+    admin, admin_key_present = _norm_value("admin")
+
+    if "password" in m:
+        pv = m.get("password")
+        wire_from_password_key: str | None = "" if pv is None else str(pv).strip()
+    else:
+        wire_from_password_key = None
+
     return RepeaterCredentials(
-        guest=str(m.get("guest", "") or ""),
-        admin=str(m.get("admin", "") or ""),
+        explicit_password=wire_from_password_key,
+        guest=guest,
+        admin=admin,
+        guest_key_present=guest_key_present,
+        admin_key_present=admin_key_present,
     )
 
 

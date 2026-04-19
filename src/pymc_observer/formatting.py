@@ -14,14 +14,68 @@ def format_repeater_line(r: RepeaterConfig) -> str:
 
 
 def format_repeater_detail(r: RepeaterConfig) -> str:
+    c = r.credentials
+    wire = c.login_password()
+    if not wire:
+        wire_desc = "(empty)"
+    else:
+        wire_desc = f"(set, {len(wire)} characters)"
     lines = [
         f"alias:      {r.alias}",
         f"enabled:    {r.enabled}",
         f"publicKey:  {r.public_key}",
         f"path:       {'(direct)' if not r.path else ' -> '.join(r.path)}",
-        f"credentials:",
-        f"  guest:    {r.credentials.guest or '(empty)'}",
-        f"  admin:    {r.credentials.admin or '(empty)'}",
+        "credentials (MeshCore login sends one wire password per attempt):",
+        f"  login:      {wire_desc}  [from: {c.login_password_source()}]",
+        f"  password key in JSON: {'yes' if c.explicit_password is not None else 'no'}",
+        f"  guest key in JSON:    {'yes' if c.guest_key_present else 'no'}",
+        f"  admin key in JSON:    {'yes' if c.admin_key_present else 'no'}",
+    ]
+    return "\n".join(lines)
+
+
+def format_repeater_status_oneline(stats: dict) -> str:
+    """Compact one-line summary (also used as pyMC_Core protocol ``formatted`` text)."""
+    v = stats["batt_milli_volts"] / 1000.0
+    return (
+        f"Batt={v:.2f}V TxQ={stats['curr_tx_queue_len']} "
+        f"noise={stats['noise_floor']} RSSI={stats['last_rssi']} "
+        f"SNR={stats['last_snr']:.1f}dB "
+        f"rx={stats['n_packets_recv']} tx={stats['n_packets_sent']} "
+        f"air={stats['total_air_time_secs']}s up={stats['total_up_time_secs']}s "
+        f"rxAir={stats['total_rx_air_time_secs']}s err={stats['err_events']} "
+        f"rxErr={stats['n_recv_errors']} dups={stats['n_direct_dups']}/{stats['n_flood_dups']}"
+    )
+
+
+def format_repeater_status_report(stats: dict, *, alias: str, public_key: str) -> str:
+    """Multi-line repeater status report for CLI output."""
+    lines = [
+        f"repeater:  {alias}",
+        f"publicKey: {public_key}",
+        "",
+        f"  reflected_timestamp:   {stats['reflected_timestamp']}",
+        f"  batt_milli_volts:      {stats['batt_milli_volts']}  ({stats['batt_milli_volts'] / 1000.0:.3f} V)",
+        f"  curr_tx_queue_len:     {stats['curr_tx_queue_len']}",
+        f"  noise_floor:           {stats['noise_floor']}",
+        f"  last_rssi:             {stats['last_rssi']} dBm",
+        f"  last_snr:              {stats['last_snr']:.2f} dB",
+        "",
+        f"  n_packets_recv:        {stats['n_packets_recv']}",
+        f"  n_packets_sent:        {stats['n_packets_sent']}",
+        f"  n_recv_flood:          {stats['n_recv_flood']}",
+        f"  n_recv_direct:         {stats['n_recv_direct']}",
+        f"  n_sent_flood:          {stats['n_sent_flood']}",
+        f"  n_sent_direct:         {stats['n_sent_direct']}",
+        "",
+        f"  total_air_time_secs:   {stats['total_air_time_secs']}",
+        f"  total_rx_air_time_secs:{stats['total_rx_air_time_secs']}",
+        f"  total_up_time_secs:    {stats['total_up_time_secs']}",
+        "",
+        f"  err_events:            {stats['err_events']}",
+        f"  n_recv_errors:         {stats['n_recv_errors']}",
+        f"  n_direct_dups:         {stats['n_direct_dups']}",
+        f"  n_flood_dups:          {stats['n_flood_dups']}",
     ]
     return "\n".join(lines)
 

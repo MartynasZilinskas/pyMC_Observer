@@ -26,7 +26,9 @@ uv run mc-observer-serve --help
 
 Copy and edit [`config/example.json`](config/example.json) (or [`config.example.json`](config.example.json) in the repo root). Point commands at it with `--config` or set `MC_OBSERVER_CONFIG`.
 
-- **`repeaters`**: `enabled`, `alias`, `publicKey`, `path` (empty = direct; non-empty = hop list, e.g. `["01","CF","23"]`), `credentials` (`guest` / `admin`).
+- **`repeaters`**: `enabled`, `alias`, `publicKey`, `path` (empty = direct; non-empty = hop list, e.g. `["01","CF","23"]`), `credentials` for **MeshCore login** (one wire password per attempt; may be empty):
+  - **`password`** (recommended): if this key is present, its value is always sent as the login password (including empty string).
+  - **Legacy:** if `password` is omitted, the wire password is taken from **`guest`** when that key is present, else **`admin`** when present, else `""`.
 - **`radio`**: `driver` (`sx1262`), `profile` (`waveshare`, `uconsole`, `meshadv-mini`), pins/modulation overrides, and LoRa air interface:
   - **`frequency`** (integer Hz) or **`frequency_mhz`** (number, e.g. `869.618`)
   - **`bandwidth`** (integer Hz) or **`bandwidth_khz`** (number, e.g. `62.5`)
@@ -42,6 +44,7 @@ The published `pymc_core` package does not add a second abstraction above the SX
 
 - **`mc-observer repeaters list`** — print all repeaters from config.
 - **`mc-observer repeaters show <alias|publicKey>`** — print one repeater.
+- **`mc-observer repeaters status <alias|publicKey>`** — login with the configured wire password (`credentials.password` or legacy `guest` / `admin`), then fetch MeshCore `GET_STATUS` (0x01) and print decoded repeater stats (requires SX1262 hardware and a valid 32-byte `publicKey`). Empty password is allowed if your repeater is set up for it.
 - **`mc-observer-serve`** — start the mesh node and log observed packets (parsed + raw hex summary).
 
 Example:

@@ -29,6 +29,106 @@ def test_load_example_shape():
     assert len(app.repeaters) == 1
     assert app.repeaters[0].path == ["AA", "BB"]
     assert app.repeaters[0].credentials.guest == "g"
+    assert app.repeaters[0].credentials.login_password() == "g"
+    assert app.repeaters[0].credentials.login_password_source() == "guest"
+
+
+def test_login_password_explicit_password_overrides_guest_admin():
+    app = load_config_dict(
+        {
+            "node": {},
+            "radio": {"driver": "sx1262", "profile": "waveshare"},
+            "service": {},
+            "repeaters": [
+                {
+                    "alias": "a",
+                    "publicKey": "ab",
+                    "credentials": {
+                        "password": "from-password-key",
+                        "guest": "g",
+                        "admin": "adm",
+                    },
+                }
+            ],
+        }
+    )
+    c = app.repeaters[0].credentials
+    assert c.login_password() == "from-password-key"
+    assert c.login_password_source() == "password"
+
+
+def test_login_password_guest_before_admin_when_no_password_key():
+    app = load_config_dict(
+        {
+            "node": {},
+            "radio": {"driver": "sx1262", "profile": "waveshare"},
+            "service": {},
+            "repeaters": [
+                {
+                    "alias": "a",
+                    "publicKey": "ab",
+                    "credentials": {"guest": "", "admin": "adm"},
+                }
+            ],
+        }
+    )
+    c = app.repeaters[0].credentials
+    assert c.login_password() == ""
+    assert c.login_password_source() == "guest"
+
+
+def test_login_password_admin_fallback():
+    app = load_config_dict(
+        {
+            "node": {},
+            "radio": {"driver": "sx1262", "profile": "waveshare"},
+            "service": {},
+            "repeaters": [
+                {
+                    "alias": "a",
+                    "publicKey": "ab",
+                    "credentials": {"admin": "secret"},
+                }
+            ],
+        }
+    )
+    c = app.repeaters[0].credentials
+    assert c.login_password() == "secret"
+    assert c.login_password_source() == "admin"
+
+
+def test_login_password_default_empty():
+    app = load_config_dict(
+        {
+            "node": {},
+            "radio": {"driver": "sx1262", "profile": "waveshare"},
+            "service": {},
+            "repeaters": [{"alias": "a", "publicKey": "ab", "credentials": {}}],
+        }
+    )
+    c = app.repeaters[0].credentials
+    assert c.login_password() == ""
+    assert c.login_password_source() == "default"
+
+
+def test_login_password_explicit_empty_string():
+    app = load_config_dict(
+        {
+            "node": {},
+            "radio": {"driver": "sx1262", "profile": "waveshare"},
+            "service": {},
+            "repeaters": [
+                {
+                    "alias": "a",
+                    "publicKey": "ab",
+                    "credentials": {"password": "", "guest": "ignored"},
+                }
+            ],
+        }
+    )
+    c = app.repeaters[0].credentials
+    assert c.login_password() == ""
+    assert c.login_password_source() == "password"
 
 
 def test_duplicate_alias_rejected():

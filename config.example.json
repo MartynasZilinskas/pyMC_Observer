@@ -21,8 +21,7 @@
       "publicKey": "0123456789abcdef",
       "path": [],
       "credentials": {
-        "guest": "guest-secret",
-        "admin": "admin-secret"
+        "password": "guest-secret"
       }
     },
     {
@@ -32,7 +31,7 @@
       "path": ["01", "CF", "23"],
       "credentials": {
         "guest": "",
-        "admin": ""
+        "admin": "admin-secret"
       }
     }
   ]
