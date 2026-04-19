@@ -1,0 +1,60 @@
+# pymc-observer
+
+Observer for [MeshCore](https://github.com/meshcore-dev/meshcore) LoRa networks using [pyMC_Core](https://github.com/rightup/pyMC_Core) (SX1262 SPI HAT).
+
+## Requirements
+
+- Python 3.11+
+- Raspberry Pi with SPI enabled and SX1262 HAT (or supported profile)
+- [uv](https://docs.astral.sh/uv/) (recommended) or `pip`
+
+## Setup with uv
+
+```bash
+cd pyMC_Observer
+uv sync --extra dev
+```
+
+Run tools inside the project env:
+
+```bash
+uv run mc-observer --help
+uv run mc-observer-serve --help
+```
+
+## Configuration
+
+Copy and edit [`config/example.json`](config/example.json) (or [`config.example.json`](config.example.json) in the repo root). Point commands at it with `--config` or set `MC_OBSERVER_CONFIG`.
+
+- **`repeaters`**: `enabled`, `alias`, `publicKey`, `path` (empty = direct; non-empty = hop list, e.g. `["01","CF","23"]`), `credentials` (`guest` / `admin`).
+- **`radio`**: `driver` (`sx1262`), `profile` (`waveshare`, `uconsole`, `meshadv-mini`), pins/modulation overrides, and LoRa air interface:
+  - **`frequency`** (integer Hz) or **`frequency_mhz`** (number, e.g. `869.618`)
+  - **`bandwidth`** (integer Hz) or **`bandwidth_khz`** (number, e.g. `62.5`)
+  - **`spreading_factor`** (integer, e.g. `8`)
+  - **`coding_rate`** (integer **4–8**: LoRa denominator for 4/4 … 4/8; use **`8`** for coding rate 4/8, as expected by pyMC_Core’s SX1262 driver)
+  - If both `frequency` and `frequency_mhz` (or `bandwidth` / `bandwidth_khz`) are set, they must agree after conversion.
+
+### Waveshare HAT and pyMC_Core
+
+The published `pymc_core` package does not add a second abstraction above the SX1262 driver: you still use `SX1262Radio` / `create_sx1262_radio` from `pymc_core.hardware.sx1262_wrapper`. For the Waveshare board the library expects the documented GPIO/SPI parameters and **`is_waveshare=True`**, which selects a different init path inside the driver. The GitHub repo’s `examples/common.py` is the upstream reference for `create_radio(...)` style helpers; this project’s `profile: waveshare` is the same pinout/frequency defaults in config form.
+
+## Commands
+
+- **`mc-observer repeaters list`** — print all repeaters from config.
+- **`mc-observer repeaters show <alias|publicKey>`** — print one repeater.
+- **`mc-observer-serve`** — start the mesh node and log observed packets (parsed + raw hex summary).
+
+Example:
+
+```bash
+export MC_OBSERVER_CONFIG=./config/example.json
+uv run mc-observer repeaters list
+uv run mc-observer-serve
+```
+
+## Development
+
+```bash
+uv sync --extra dev
+uv run pytest
+```
