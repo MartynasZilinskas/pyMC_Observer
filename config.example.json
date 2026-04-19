@@ -54,7 +54,9 @@
         "cron": "0 * * * *",
         "timezone": null,
         "jitterMaxSec": 15.0,
-        "runOnStart": true
+        "runOnStart": true,
+        "homeAssistantDiscovery": false,
+        "homeAssistantDiscoveryPrefix": "homeassistant"
       }
     ]
   },

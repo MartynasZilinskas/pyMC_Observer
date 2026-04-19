@@ -273,6 +273,8 @@ def test_repeater_telemetry_mqtt_parse():
                         "cron": "*/15 * * * *",
                         "jitterMaxSec": 2.5,
                         "runOnStart": False,
+                        "homeAssistantDiscovery": True,
+                        "homeAssistantDiscoveryPrefix": "ha",
                     }
                 ]
             },
@@ -285,6 +287,8 @@ def test_repeater_telemetry_mqtt_parse():
     assert m.cron == "*/15 * * * *"
     assert m.jitter_max_sec == 2.5
     assert m.run_on_start is False
+    assert m.home_assistant_discovery is True
+    assert m.home_assistant_discovery_prefix == "ha"
 
 
 def test_repeater_telemetry_mqtt_invalid_cron():
@@ -395,3 +399,27 @@ def test_repeater_telemetry_mqtt_disabled_skips_cron_validation():
     )
     assert isinstance(app.service.modules[0], RepeaterTelemetryMqttModuleConfig)
     assert app.service.modules[0].enabled is False
+
+
+def test_repeater_telemetry_mqtt_empty_discovery_prefix_rejected():
+    with pytest.raises(ConfigError, match="homeAssistantDiscoveryPrefix"):
+        load_config_dict(
+            {
+                "node": {},
+                "radio": {"driver": "sx1262", "profile": "waveshare"},
+                "service": {
+                    "modules": [
+                        {
+                            "type": "repeater_telemetry_mqtt",
+                            "enabled": True,
+                            "host": "h",
+                            "port": 1883,
+                            "cron": "0 * * * *",
+                            "homeAssistantDiscovery": True,
+                            "homeAssistantDiscoveryPrefix": "",
+                        }
+                    ]
+                },
+                "repeaters": _sample_repeater(),
+            }
+        )

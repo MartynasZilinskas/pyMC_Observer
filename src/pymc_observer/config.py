@@ -84,6 +84,8 @@ class RepeaterTelemetryMqttModuleConfig:
     timezone: str | None = None  # IANA name; None = UTC
     jitter_max_sec: float = 0.0
     run_on_start: bool = True
+    home_assistant_discovery: bool = False
+    home_assistant_discovery_prefix: str = "homeassistant"
 
 
 ServiceModuleConfig = LoggingModuleConfig | LetsmeshModuleConfig | RepeaterTelemetryMqttModuleConfig
@@ -625,6 +627,32 @@ def _parse_repeater_telemetry_mqtt_module(m: Mapping[str, Any], where: str) -> R
     if jitter_max_sec < 0:
         raise ConfigError(f"{where}: jitterMaxSec must be >= 0")
     run_on_start = bool(m.get("runOnStart", m.get("run_on_start", True)))
+    ha_discovery = bool(
+        m.get(
+            "homeAssistantDiscovery",
+            m.get("home_assistant_discovery", m.get("haDiscovery", m.get("ha_discovery", False))),
+        )
+    )
+    ha_prefix_keys = (
+        "homeAssistantDiscoveryPrefix",
+        "home_assistant_discovery_prefix",
+        "haDiscoveryPrefix",
+        "ha_discovery_prefix",
+    )
+    ha_prefix_explicit = False
+    ha_prefix_value: str | None = None
+    for key in ha_prefix_keys:
+        if key in m:
+            ha_prefix_explicit = True
+            raw = m.get(key)
+            ha_prefix_value = "" if raw is None else str(raw).strip()
+            break
+    if ha_prefix_explicit:
+        if not ha_prefix_value:
+            raise ConfigError(f"{where}: homeAssistantDiscoveryPrefix must be non-empty")
+        ha_prefix = ha_prefix_value
+    else:
+        ha_prefix = "homeassistant"
 
     if enabled:
         if not host:
@@ -653,6 +681,8 @@ def _parse_repeater_telemetry_mqtt_module(m: Mapping[str, Any], where: str) -> R
         timezone=tz_norm,
         jitter_max_sec=jitter_max_sec,
         run_on_start=run_on_start,
+        home_assistant_discovery=ha_discovery,
+        home_assistant_discovery_prefix=ha_prefix,
     )
 
 

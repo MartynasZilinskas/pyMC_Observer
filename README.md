@@ -15,6 +15,8 @@ cd pyMC_Observer
 uv sync --extra dev
 # Optional: MQTT relay module (aiomqtt)
 uv sync --extra dev --extra mqtt
+# Optional: repeater telemetry MQTT (+ Home Assistant discovery)
+uv sync --extra dev --extra repeater_telemetry
 ```
 
 Run tools inside the project env:
@@ -42,10 +44,11 @@ Copy and edit [`config.example.json`](config.example.json) in the repo root. Poi
 
 ### Observer modules (`service.modules`)
 
-Each entry is a JSON object with **`type`**: `logging` or `letsmesh`.
+Each entry is a JSON object with **`type`**: `logging`, `letsmesh`, or `repeater_telemetry_mqtt`.
 
 - **`logging`**: `enabled` (default `true`) — writes one `OBS …` log line per packet.
 - **`letsmesh`**: publishes over **WSS** MQTT to one or more brokers. MQTT topics remain `meshcore/{IATA}/{PUBLIC_KEY}/…` (public key hex is **uppercase** in topics and in the MQTT username). Set **`node.iata`** when this module is enabled. Optional **`brokers`**: JSON array of `{"host","port"}` objects; optional **`audience`** / **`jwtAudience`** per entry (JWT `aud`, defaults to `host` if omitted). If **`brokers`** is omitted, the default is LetsMesh.net **US + EU** (`mqtt-us-v1` / `mqtt-eu-v1`, port **443**). **Repeater-style telemetry**: **`statusInterval`** / **`status_interval`** (seconds, default `300`; use `0` to disable only the periodic heartbeat — an initial **online** status is still sent on connect, and **offline** on shutdown), **`model`** (string in status JSON, default `pyMC-Observer`), **`firmwareVersion`** / **`firmware_version`** (optional string for MQTT status `firmware_version`; set this to the **MeshCore firmware / companion version** your map expects if the UI shows “unknown”. If omitted, the default is `«pymc-observer version» pymc-core-«installed»`), **`disallowedPacketTypes`** / **`disallowed_packet_types`** (array of payload type **names** such as `REQ` / `ADVERT`; invalid names are ignored). Packet bodies on the `packets` topic match the pyMC_Repeater **PacketRecord** layout plus a top-level envelope (`timestamp`, `origin_id`) as on LetsMesh brokers. **JWT refresh**: before **80%** of **`jwtTtlSec`** elapses, sessions reconnect so the MQTT password token is renewed. **Owner (LetsMesh JWT)**: optional MQTT password JWT claims — **`owner`** / **`ownerPublicKey`** / **`owner_public_key`** (exactly **64** hex chars), and **`email`** / **`ownerEmail`** / **`owner_email`** (must contain `@`). These are embedded only in the signed JWT, not in packet JSON. On each broker connect it also publishes a **signed synthetic ADVERT** (MQTT `packets` topic only) so LetsMesh can classify this pubkey as a **companion**; that message is **not** transmitted on LoRa. Other optional fields: **`qos`**, **`queueMax`**, **`keepalive`** (default `120`), **`reconnectMinSec`** / **`reconnectMaxSec`**, **`clientId`**, **`jwtTtlSec`**. Install the **`mqtt`** extra (`uv sync --extra mqtt`).
+- **`repeater_telemetry_mqtt`**: polls each enabled repeater on the configured **`cron`** schedule and publishes one JSON result per repeater to **`meshcore/{OBSERVER_PUBLIC_KEY}/repeater_status`** over plain TCP MQTT. Required fields: **`host`**, **`port`**, **`cron`**. Optional fields: **`username`**, **`password`**, **`useTls`**, **`qos`**, **`keepalive`**, **`clientId`**, **`reconnectMinSec`** / **`reconnectMaxSec`**, **`timezone`** (IANA name, default UTC), **`jitterMaxSec`**, **`runOnStart`**. Optional Home Assistant MQTT discovery: **`homeAssistantDiscovery`** / **`home_assistant_discovery`** (default `false`) and **`homeAssistantDiscoveryPrefix`** / **`home_assistant_discovery_prefix`** (default **`homeassistant`**). When enabled, the module publishes retained discovery configs for each repeater on connect so HA can auto-create entities from the same state topic. Install the **`repeater_telemetry`** extra (`uv sync --extra repeater_telemetry`).
 
 CamelCase keys (`queueMax`, `jwtTtlSec`, …) match the JSON style used elsewhere; snake_case aliases are accepted where implemented in code.
 

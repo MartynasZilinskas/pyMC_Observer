@@ -109,7 +109,7 @@ def test_fetch_repeater_status_retries_on_bad_payload_then_ok() -> None:
 
     assert len(proto_calls) == 2
     assert len(sleeps) == 1
-    assert abs(sleeps[0] - 1.0) < 1e-6
+    assert abs(sleeps[0] - 5.0) < 1e-6
     assert out["stats"] == good_stats
     node.send_logout.assert_awaited_once()
 

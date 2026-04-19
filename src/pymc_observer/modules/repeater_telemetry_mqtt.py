@@ -56,6 +56,267 @@ class RepeaterTelemetryMqttModule:
         self._task: asyncio.Task[None] | None = None
         self._stop = asyncio.Event()
 
+    @staticmethod
+    def _entity_key(rep: RepeaterConfig) -> str:
+        return f"repeater_{rep.public_key.strip().lower()}"
+
+    def _entity_id(self, component: str, rep: RepeaterConfig, suffix: str) -> str:
+        return f"{component}.{self._entity_key(rep)}_{suffix}"
+
+    def _discovery_object_id(self, rep: RepeaterConfig, suffix: str) -> str:
+        return f"{self._entity_key(rep)}_{suffix}"
+
+    def _discovery_topic(self, component: str, rep: RepeaterConfig, suffix: str) -> str:
+        prefix = self._cfg.home_assistant_discovery_prefix.strip("/")
+        object_id = self._discovery_object_id(rep, suffix)
+        return f"{prefix}/{component}/{object_id}/config"
+
+    def _device_payload(self, rep: RepeaterConfig) -> dict[str, Any]:
+        return {
+            "identifiers": [f"pymc_observer_repeater_{rep.public_key.strip().upper()}"],
+            "name": rep.alias,
+            "manufacturer": "MeshCore",
+            "model": "Repeater",
+        }
+
+    @staticmethod
+    def _json_template_for_repeater(rep: RepeaterConfig) -> str:
+        return f"value_json.repeater_public_key == '{rep.public_key.strip().upper()}'"
+
+    def _retain_current_template(
+        self,
+        component: str,
+        rep: RepeaterConfig,
+        suffix: str,
+        *,
+        match_expr: str,
+        state_expr: str,
+    ) -> str:
+        entity_id = self._entity_id(component, rep, suffix)
+        return (
+            "{% if "
+            + match_expr
+            + " %}\n  "
+            + state_expr
+            + "\n{% else %}\n  {{ states('"
+            + entity_id
+            + "') }}\n{% endif %}"
+        )
+
+    def _discovery_messages_for_repeater(self, rep: RepeaterConfig) -> list[tuple[str, dict[str, Any]]]:
+        match_pk = self._json_template_for_repeater(rep)
+        device = self._device_payload(rep)
+        base: dict[str, Any] = {
+            "state_topic": self._topic,
+            "device": device,
+        }
+        pk_upper = rep.public_key.strip().upper()
+        msgs: list[tuple[str, dict[str, Any]]] = []
+
+        msgs.append(
+            (
+                self._discovery_topic("binary_sensor", rep, "online"),
+                {
+                    **base,
+                    "name": f"{rep.alias} Online",
+                    "unique_id": f"pymc_observer_{pk_upper}_online",
+                    "default_entity_id": self._entity_id("binary_sensor", rep, "online"),
+                    "payload_on": "ON",
+                    "payload_off": "OFF",
+                    "device_class": "connectivity",
+                    "value_template": (
+                        "{% if "
+                        + match_pk
+                        + " %}\n  {{ 'ON' if value_json.ok else 'OFF' }}\n{% else %}\n  {{ 'ON' if is_state('"
+                        + self._entity_id("binary_sensor", rep, "online")
+                        + "', 'on') else 'OFF' }}\n{% endif %}"
+                    ),
+                },
+            )
+        )
+
+        sensor_specs = [
+            (
+                "last_seen",
+                f"{rep.alias} Last Seen",
+                {
+                    "device_class": "timestamp",
+                    "value_template": self._retain_current_template(
+                        "sensor",
+                        rep,
+                        "last_seen",
+                        match_expr=match_pk,
+                        state_expr="{{ value_json.received_at }}",
+                    ),
+                },
+            ),
+            (
+                "battery_voltage",
+                f"{rep.alias} Battery Voltage",
+                {
+                    "unit_of_measurement": "V",
+                    "device_class": "voltage",
+                    "state_class": "measurement",
+                    "value_template": self._retain_current_template(
+                        "sensor",
+                        rep,
+                        "battery_voltage",
+                        match_expr=f"{match_pk} and value_json.ok and value_json.status is defined",
+                        state_expr="{{ (value_json.status.batt_milli_volts | float(0) / 1000) | round(3) }}",
+                    ),
+                },
+            ),
+            (
+                "tx_queue_length",
+                f"{rep.alias} TX Queue Length",
+                {
+                    "icon": "mdi:format-list-numbered",
+                    "state_class": "measurement",
+                    "value_template": self._retain_current_template(
+                        "sensor",
+                        rep,
+                        "tx_queue_length",
+                        match_expr=f"{match_pk} and value_json.ok and value_json.status is defined",
+                        state_expr="{{ value_json.status.curr_tx_queue_len }}",
+                    ),
+                },
+            ),
+            (
+                "last_rssi",
+                f"{rep.alias} Last RSSI",
+                {
+                    "unit_of_measurement": "dBm",
+                    "device_class": "signal_strength",
+                    "state_class": "measurement",
+                    "value_template": self._retain_current_template(
+                        "sensor",
+                        rep,
+                        "last_rssi",
+                        match_expr=f"{match_pk} and value_json.ok and value_json.status is defined",
+                        state_expr="{{ value_json.status.last_rssi }}",
+                    ),
+                },
+            ),
+            (
+                "last_snr",
+                f"{rep.alias} Last SNR",
+                {
+                    "unit_of_measurement": "dB",
+                    "icon": "mdi:signal",
+                    "state_class": "measurement",
+                    "value_template": self._retain_current_template(
+                        "sensor",
+                        rep,
+                        "last_snr",
+                        match_expr=f"{match_pk} and value_json.ok and value_json.status is defined",
+                        state_expr="{{ value_json.status.last_snr }}",
+                    ),
+                },
+            ),
+            (
+                "packets_received",
+                f"{rep.alias} Packets Received",
+                {
+                    "icon": "mdi:arrow-down-bold",
+                    "state_class": "total_increasing",
+                    "value_template": self._retain_current_template(
+                        "sensor",
+                        rep,
+                        "packets_received",
+                        match_expr=f"{match_pk} and value_json.ok and value_json.status is defined",
+                        state_expr="{{ value_json.status.n_packets_recv }}",
+                    ),
+                },
+            ),
+            (
+                "packets_sent",
+                f"{rep.alias} Packets Sent",
+                {
+                    "icon": "mdi:arrow-up-bold",
+                    "state_class": "total_increasing",
+                    "value_template": self._retain_current_template(
+                        "sensor",
+                        rep,
+                        "packets_sent",
+                        match_expr=f"{match_pk} and value_json.ok and value_json.status is defined",
+                        state_expr="{{ value_json.status.n_packets_sent }}",
+                    ),
+                },
+            ),
+            (
+                "uptime",
+                f"{rep.alias} Uptime",
+                {
+                    "unit_of_measurement": "s",
+                    "device_class": "duration",
+                    "state_class": "total_increasing",
+                    "icon": "mdi:timer-outline",
+                    "value_template": self._retain_current_template(
+                        "sensor",
+                        rep,
+                        "uptime",
+                        match_expr=f"{match_pk} and value_json.ok and value_json.status is defined",
+                        state_expr="{{ value_json.status.total_up_time_secs }}",
+                    ),
+                },
+            ),
+            (
+                "receive_errors",
+                f"{rep.alias} Receive Errors",
+                {
+                    "entity_category": "diagnostic",
+                    "icon": "mdi:alert-circle-outline",
+                    "state_class": "total_increasing",
+                    "value_template": self._retain_current_template(
+                        "sensor",
+                        rep,
+                        "receive_errors",
+                        match_expr=f"{match_pk} and value_json.ok and value_json.status is defined",
+                        state_expr="{{ value_json.status.n_recv_errors }}",
+                    ),
+                },
+            ),
+            (
+                "last_error",
+                f"{rep.alias} Last Error",
+                {
+                    "entity_category": "diagnostic",
+                    "icon": "mdi:message-alert-outline",
+                    "value_template": self._retain_current_template(
+                        "sensor",
+                        rep,
+                        "last_error",
+                        match_expr=match_pk,
+                        state_expr="{% if value_json.ok %}OK{% else %}{{ value_json.error | default('unknown error') }}{% endif %}",
+                    ),
+                },
+            ),
+        ]
+
+        for suffix, name, extra in sensor_specs:
+            payload = {
+                **base,
+                "name": name,
+                "unique_id": f"pymc_observer_{pk_upper}_{suffix}",
+                "default_entity_id": self._entity_id("sensor", rep, suffix),
+                **extra,
+            }
+            msgs.append((self._discovery_topic("sensor", rep, suffix), payload))
+        return msgs
+
+    async def _publish_home_assistant_discovery(self, client: Any) -> None:
+        if not self._cfg.home_assistant_discovery:
+            return
+        for rep in self._enabled_repeaters():
+            for topic, payload in self._discovery_messages_for_repeater(rep):
+                body = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+                await client.publish(topic, body, qos=self._cfg.qos, retain=True)
+        self._log.info(
+            "Published Home Assistant discovery for %d repeater(s) under prefix=%s",
+            len(self._enabled_repeaters()),
+            self._cfg.home_assistant_discovery_prefix,
+        )
+
     def _tzinfo(self) -> tzinfo:
         if self._cfg.timezone:
             from zoneinfo import ZoneInfo
@@ -186,6 +447,7 @@ class RepeaterTelemetryMqttModule:
                         self._cfg.port,
                         self._topic,
                     )
+                    await self._publish_home_assistant_discovery(client)
                     while not self._stop.is_set():
                         if not (first and self._cfg.run_on_start):
                             delay = self._seconds_until_next_cron()
