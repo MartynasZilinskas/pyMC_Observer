@@ -26,7 +26,7 @@ uv run mc-observer-serve --help
 
 ## Configuration
 
-Copy and edit [`config/example.json`](config/example.json) (or [`config.example.json`](config.example.json) in the repo root). Point commands at it with `--config` or set `MC_OBSERVER_CONFIG`.
+Copy and edit [`config.example.json`](config.example.json) in the repo root. Point commands at it with `--config` or set `MC_OBSERVER_CONFIG`.
 
 - **`repeaters`**: `enabled`, `alias`, `publicKey`, `path` (empty = direct; non-empty = hop list, e.g. `["01","CF","23"]`), `credentials` for **MeshCore login** (one wire password per attempt; may be empty):
   - **`password`** (recommended): if this key is present, its value is always sent as the login password (including empty string).
