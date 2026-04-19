@@ -20,6 +20,8 @@
         "type": "letsmesh",
         "enabled": false,
         "keepalive": 120,
+        "ownerPublicKey": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "ownerEmail": "observer-owner@example.com",
         "brokers": [
           {
             "host": "mqtt-us-v1.letsmesh.net",

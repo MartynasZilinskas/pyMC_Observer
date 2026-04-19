@@ -88,6 +88,38 @@ def test_letsmesh_custom_brokers():
     assert m.brokers[0].audience == "mqtt-eu-v1.letsmesh.net"
 
 
+def test_letsmesh_owner_public_key_must_be_64_hex():
+    with pytest.raises(ConfigError, match="64 hexadecimal"):
+        load_config_dict(
+            {
+                "node": {"iata": "lax"},
+                "radio": {"driver": "sx1262", "profile": "waveshare"},
+                "service": {
+                    "modules": [
+                        {"type": "letsmesh", "enabled": True, "owner": "not64hex"},
+                    ]
+                },
+                "repeaters": [],
+            }
+        )
+
+
+def test_letsmesh_owner_email_requires_at_sign():
+    with pytest.raises(ConfigError, match="email address"):
+        load_config_dict(
+            {
+                "node": {"iata": "lax"},
+                "radio": {"driver": "sx1262", "profile": "waveshare"},
+                "service": {
+                    "modules": [
+                        {"type": "letsmesh", "enabled": True, "email": "not-an-email"},
+                    ]
+                },
+                "repeaters": [],
+            }
+        )
+
+
 def test_letsmesh_brokers_empty_rejected():
     with pytest.raises(ConfigError, match="at least one broker"):
         load_config_dict(

@@ -84,6 +84,8 @@ class LetsmeshRelayModule:
             self._identity,
             audience,
             ttl_sec=float(self._cfg.jwt_ttl_sec),
+            owner=self._cfg.owner_public_key,
+            email=self._cfg.owner_email,
         )
         # meshcore-mqtt-broker (LetsMesh) expects username ``v1_<64-HEX-PUBKEY>`` — see meshcore-mqtt-broker README.
         mqtt_username = f"v1_{self._public_key_hex.upper()}"

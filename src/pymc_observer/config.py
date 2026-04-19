@@ -11,6 +11,8 @@ from typing import Any, Mapping
 
 _HOP_RE = re.compile(r"^[0-9A-Fa-f]{2}$")
 _IATA_RE = re.compile(r"^[A-Z]{3}$")
+# Ed25519 public key hex (32 bytes) for optional LetsMesh JWT ``owner`` claim
+_OWNER_PUBKEY_HEX64_RE = re.compile(r"^[0-9A-Fa-f]{64}$")
 
 
 @dataclass
@@ -48,6 +50,9 @@ class LetsmeshModuleConfig:
     client_id: str | None = None
     jwt_ttl_sec: float = 3600.0
     brokers: tuple[LetsmeshBrokerConfig, ...] = DEFAULT_LETSMESH_BROKERS
+    # Optional MeshCore MQTT JWT claims (LetsMesh / meshcore-ha convention)
+    owner_public_key: str | None = None  # 64 hex chars → payload key ``owner``
+    owner_email: str | None = None  # contact → payload key ``email``
 
 
 ServiceModuleConfig = LoggingModuleConfig | LetsmeshModuleConfig
@@ -459,6 +464,21 @@ def _parse_letsmesh_module(m: Mapping[str, Any], where: str) -> LetsmeshModuleCo
     if jwt_ttl < 60:
         raise ConfigError(f"{where}: jwtTtlSec must be >= 60")
     brokers = _parse_letsmesh_brokers(m.get("brokers"), where)
+    owner_raw = _mqtt_first_str(m, ("ownerPublicKey", "owner_public_key", "owner"))
+    owner_public_key: str | None = None
+    if owner_raw:
+        o = owner_raw.strip()
+        if not _OWNER_PUBKEY_HEX64_RE.match(o):
+            raise ConfigError(
+                f"{where}: owner / ownerPublicKey must be exactly 64 hexadecimal characters (Ed25519 public key)"
+            )
+        owner_public_key = o.upper()
+    owner_email_raw = _mqtt_first_str(m, ("ownerEmail", "owner_email", "email"))
+    owner_email: str | None = None
+    if owner_email_raw:
+        if "@" not in owner_email_raw:
+            raise ConfigError(f"{where}: ownerEmail / email must look like an email address")
+        owner_email = owner_email_raw
     return LetsmeshModuleConfig(
         enabled=enabled,
         qos=qos,
@@ -469,6 +489,8 @@ def _parse_letsmesh_module(m: Mapping[str, Any], where: str) -> LetsmeshModuleCo
         client_id=client_id,
         jwt_ttl_sec=jwt_ttl,
         brokers=brokers,
+        owner_public_key=owner_public_key,
+        owner_email=owner_email,
     )
 
 
