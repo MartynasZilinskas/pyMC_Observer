@@ -101,7 +101,7 @@ def test_repeaters_status_empty_password_ok_with_mock(
     )
     stats = decode_repeater_status_payload(struct.pack("<I", 1) + blob)
 
-    def fake_run(app, selector: str):
+    def fake_run(app, selector: str, *, config_path=None):
         return {
             "alias": "r1",
             "public_key": _PK64,
@@ -168,7 +168,7 @@ def test_repeaters_status_mocked_success(
     )
     stats = decode_repeater_status_payload(struct.pack("<I", 99) + blob)
 
-    def fake_run(app, selector: str):
+    def fake_run(app, selector: str, *, config_path=None):
         return {
             "alias": "r1",
             "public_key": _PK64,

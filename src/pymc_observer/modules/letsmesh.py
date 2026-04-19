@@ -7,12 +7,14 @@ import json
 import logging
 import ssl
 from collections.abc import Sequence
+from contextlib import AsyncExitStack
 from typing import Any
 
 from pymc_core.protocol import LocalIdentity
 
 from pymc_observer.config import LetsmeshModuleConfig
 from pymc_observer.events import PacketEvent
+from pymc_observer.letsmesh_advert import build_letsmesh_companion_identity_packet_dict
 from pymc_observer.letsmesh_jwt import build_mqtt_password_jwt
 
 
@@ -28,17 +30,32 @@ def _require_aiomqtt() -> Any:
     return aiomqtt
 
 
-# LetsMesh.net packet analyzer endpoints (hardcoded).
-_LETSMESH_BROKERS: tuple[tuple[str, int, str], ...] = (
-    ("mqtt-us-v1.letsmesh.net", 443, "mqtt-us-v1.letsmesh.net"),
-    ("mqtt-eu-v1.letsmesh.net", 443, "mqtt-eu-v1.letsmesh.net"),
-)
-
 _WEBSOCKET_PATH = "/mqtt"
 
 
+def _letsmesh_packet_log_detail(payload: bytes) -> str:
+    """Summary for logs, including mesh ``raw`` hex before MQTT publish."""
+    try:
+        obj = json.loads(payload.decode("utf-8"))
+    except Exception:
+        return f"decode=failed mqtt_payload_hex={payload.hex()}"
+    raw_hex = obj.get("raw")
+    if isinstance(raw_hex, str) and raw_hex:
+        raw_part = f"raw_hex={raw_hex}"
+    elif isinstance(raw_hex, str):
+        raw_part = "raw_hex=(empty)"
+    else:
+        raw_part = f"raw_hex=(none) mqtt_payload_hex={payload.hex()}"
+    return (
+        f"envelope={obj.get('type')!r} "
+        f"packet_type_name={obj.get('packet_type_name')!r} "
+        f"packet_type={obj.get('packet_type')!r} "
+        f"{raw_part}"
+    )
+
+
 class LetsmeshRelayModule:
-    """Publish observed packets to US and EU LetsMesh brokers (WSS + JWT password)."""
+    """Publish observed packets to configured LetsMesh MQTT brokers (WSS + JWT password)."""
 
     def __init__(
         self,
@@ -48,12 +65,14 @@ class LetsmeshRelayModule:
         identity: LocalIdentity,
         iata: str,
         public_key_hex: str,
+        node_name: str,
     ) -> None:
         self._cfg = cfg
         self._log = log.getChild("letsmesh")
         self._identity = identity
         self._iata = iata.upper()
         self._public_key_hex = public_key_hex
+        self._node_name = node_name
         self._topic_status = f"meshcore/{self._iata}/{self._public_key_hex}/status"
         self._topic_packets = f"meshcore/{self._iata}/{self._public_key_hex}/packets"
         self._queue: asyncio.Queue[list[tuple[str, bytes]]] = asyncio.Queue(maxsize=cfg.queue_max)
@@ -97,6 +116,23 @@ class LetsmeshRelayModule:
         except asyncio.QueueFull:
             self._log.warning("LetsMesh queue full; dropping packet (max=%s)", self._cfg.queue_max)
 
+    def _enqueue_companion_identity_packet(self) -> None:
+        """Publish a signed ADVERT over MQTT only so LetsMesh classifies this pubkey as companion."""
+        try:
+            payload = json.dumps(
+                build_letsmesh_companion_identity_packet_dict(
+                    self._identity,
+                    origin=self._node_name,
+                    origin_id=self._public_key_hex,
+                ),
+                separators=(",", ":"),
+            ).encode("utf-8")
+            self._queue.put_nowait([(self._topic_packets, payload)])
+        except asyncio.QueueFull:
+            self._log.warning(
+                "LetsMesh queue full; dropping companion identity advert (max=%s)", self._cfg.queue_max
+            )
+
     async def aclose(self) -> None:
         self._stop.set()
         if self._task is not None:
@@ -110,26 +146,41 @@ class LetsmeshRelayModule:
     async def _run_loop(self, aiomqtt: Any) -> None:
         backoff = self._cfg.reconnect_min_sec
         tls = ssl.create_default_context()
-        h0, p0, aud0 = _LETSMESH_BROKERS[0]
-        h1, p1, aud1 = _LETSMESH_BROKERS[1]
+        brokers = self._cfg.brokers
+        broker_hosts = tuple(br.host for br in brokers)
         while not self._stop.is_set():
             try:
-                cm0 = self._client_cm(aiomqtt, h0, p0, aud0, tls)
-                cm1 = self._client_cm(aiomqtt, h1, p1, aud1, tls)
-                async with cm0 as c_us, cm1 as c_eu:
+                async with AsyncExitStack() as stack:
+                    clients: list[Any] = []
+                    for br in brokers:
+                        cm = self._client_cm(aiomqtt, br.host, br.port, br.audience, tls)
+                        c = await stack.enter_async_context(cm)
+                        clients.append(c)
                     backoff = self._cfg.reconnect_min_sec
-                    self._log.info("LetsMesh connected (US + EU WebSocket MQTT)")
-                    clients: Sequence[Any] = (c_us, c_eu)
-                    for c in clients:
+                    self._log.info(
+                        "LetsMesh connected (%d broker(s) WebSocket MQTT): %s",
+                        len(brokers),
+                        ", ".join(broker_hosts),
+                    )
+                    clients_t: Sequence[Any] = tuple(clients)
+                    st = json.dumps(
+                        {"status": "online", "component": "pymc-observer"},
+                        separators=(",", ":"),
+                    ).encode("utf-8")
+                    for c, broker_host in zip(clients_t, broker_hosts, strict=True):
                         try:
-                            st = json.dumps(
-                                {"status": "online", "component": "pymc-observer"},
-                                separators=(",", ":"),
-                            ).encode("utf-8")
+                            self._log.info(
+                                "LetsMesh MQTT status publish broker=%s topic=%s payload=%s payload_hex=%s",
+                                broker_host,
+                                self._topic_status,
+                                st.decode("utf-8"),
+                                st.hex(),
+                            )
                             await c.publish(self._topic_status, st, qos=self._cfg.qos)
                         except Exception as e:
                             self._log.debug("status publish failed: %s", e)
-                    await self._pump_dual(clients)
+                    self._enqueue_companion_identity_packet()
+                    await self._pump_dual(clients_t, broker_hosts)
             except asyncio.CancelledError:
                 break
             except Exception as e:
@@ -139,7 +190,7 @@ class LetsmeshRelayModule:
                 await asyncio.sleep(backoff)
                 backoff = min(backoff * 2.0, self._cfg.reconnect_max_sec)
 
-    async def _pump_dual(self, clients: Sequence[Any]) -> None:
+    async def _pump_dual(self, clients: Sequence[Any], broker_hosts: Sequence[str]) -> None:
         while not self._stop.is_set():
             try:
                 batch = await asyncio.wait_for(self._queue.get(), timeout=0.5)
@@ -148,8 +199,16 @@ class LetsmeshRelayModule:
             for topic, payload in batch:
                 if self._stop.is_set():
                     return
-                for c in clients:
+                for c, broker_host in zip(clients, broker_hosts, strict=True):
                     try:
+                        detail = _letsmesh_packet_log_detail(payload)
+                        self._log.info(
+                            "LetsMesh MQTT packets publish broker=%s topic=%s %d bytes %s",
+                            broker_host,
+                            topic,
+                            len(payload),
+                            detail,
+                        )
                         await c.publish(topic, payload, qos=self._cfg.qos)
                     except Exception as e:
                         self._log.debug("publish failed: %s", e)

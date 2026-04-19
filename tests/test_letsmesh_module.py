@@ -39,6 +39,7 @@ def test_letsmesh_publishes_to_dual_stack():
         identity=identity,
         iata="LAX",
         public_key_hex=pk,
+        node_name="relay-test",
     )
 
     published: list[tuple[str, bytes]] = []
@@ -80,8 +81,10 @@ def test_letsmesh_publishes_to_dual_stack():
 
     payloads = [p for t, p in published if t == expect_topic]
     assert payloads
-    body = json.loads(payloads[0].decode())
-    assert body["type"] == "PACKET"
+    bodies = [json.loads(p.decode()) for p in payloads]
+    assert any(b.get("origin") == "relay-test" and b.get("packet_type_name") == "ADVERT" for b in bodies)
+    assert any(b.get("origin") == "o" for b in bodies)
+    assert all(b["type"] == "PACKET" for b in bodies)
 
 
 def test_letsmesh_mqtt_username_is_v1_prefixed_pubkey():
@@ -96,6 +99,7 @@ def test_letsmesh_mqtt_username_is_v1_prefixed_pubkey():
         identity=identity,
         iata="LAX",
         public_key_hex=pk,
+        node_name="relay-test",
     )
     client_kwargs: list[dict] = []
 
@@ -129,6 +133,7 @@ def test_letsmesh_drops_when_queue_full():
         identity=identity,
         iata="LAX",
         public_key_hex=pk,
+        node_name="relay-test",
     )
     mod._queue.put_nowait([("meshcore/LAX/%s/packets" % pk, b"x")])
     pkt = _FakePkt()

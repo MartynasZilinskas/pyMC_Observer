@@ -9,10 +9,10 @@ import sys
 from pathlib import Path
 
 from pymc_core.node.node import MeshNode
-from pymc_core.protocol import LocalIdentity
 
 from pymc_observer.config import ConfigError, default_config_path, load_config_path, mesh_node_config_dict
 from pymc_observer.events import build_packet_event
+from pymc_observer.identity_store import load_or_create_local_identity, resolve_identity_path
 from pymc_observer.modules.factory import build_observer_modules
 from pymc_observer.radio import build_sx1262_radio
 
@@ -33,8 +33,9 @@ async def _run(config_path: Path) -> None:
     log = logging.getLogger("pymc_observer.serve")
 
     radio = build_sx1262_radio(app.radio)
-    identity = LocalIdentity()
+    identity = load_or_create_local_identity(resolve_identity_path(app))
     origin_id = identity.get_public_key().hex()
+    log.info("Observer public key (hex): %s", origin_id)
     mesh_cfg = mesh_node_config_dict(app)
     node = MeshNode(radio=radio, local_identity=identity, config=mesh_cfg, logger=log)
 

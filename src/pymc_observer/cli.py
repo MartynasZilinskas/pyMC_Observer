@@ -96,7 +96,7 @@ def main() -> None:
         _cmd_repeaters_show(app, args.selector)
     elif args.repeater_command == "status":
         try:
-            result = run_repeater_status_sync(app, args.selector)
+            result = run_repeater_status_sync(app, args.selector, config_path=_path)
         except RepeaterStatusError as e:
             print(str(e), file=sys.stderr)
             sys.exit(3)

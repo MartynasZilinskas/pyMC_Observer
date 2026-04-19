@@ -20,9 +20,24 @@ class LoggingModuleConfig:
     enabled: bool = True
 
 
+@dataclass(frozen=True)
+class LetsmeshBrokerConfig:
+    """One LetsMesh MQTT broker (WebSocket TLS + JWT password)."""
+
+    host: str
+    port: int
+    audience: str  # JWT ``aud`` claim (often same as hostname)
+
+
+DEFAULT_LETSMESH_BROKERS: tuple[LetsmeshBrokerConfig, ...] = (
+    LetsmeshBrokerConfig("mqtt-us-v1.letsmesh.net", 443, "mqtt-us-v1.letsmesh.net"),
+    LetsmeshBrokerConfig("mqtt-eu-v1.letsmesh.net", 443, "mqtt-eu-v1.letsmesh.net"),
+)
+
+
 @dataclass
 class LetsmeshModuleConfig:
-    """Publish to LetsMesh.net US+EU packet analyzers (requires ``mqtt`` extra; hosts/topics are fixed in code)."""
+    """Publish to LetsMesh MQTT brokers (requires ``mqtt`` extra; default is US+EU LetsMesh.net)."""
 
     enabled: bool = True
     qos: int = 0
@@ -32,6 +47,7 @@ class LetsmeshModuleConfig:
     keepalive: int = 120
     client_id: str | None = None
     jwt_ttl_sec: float = 3600.0
+    brokers: tuple[LetsmeshBrokerConfig, ...] = DEFAULT_LETSMESH_BROKERS
 
 
 ServiceModuleConfig = LoggingModuleConfig | LetsmeshModuleConfig
@@ -41,6 +57,7 @@ ServiceModuleConfig = LoggingModuleConfig | LetsmeshModuleConfig
 class NodeConfig:
     name: str = "observer-node"
     iata: str | None = None  # three-letter code (e.g. LAX) for LetsMesh topic paths
+    identity_path: str | None = None  # optional path to Ed25519 seed file (see identity_store)
 
 
 @dataclass
@@ -340,7 +357,12 @@ def _parse_node(raw: Any) -> NodeConfig:
         iata = str(raw_iata).strip().upper()
         if not _IATA_RE.match(iata):
             raise ConfigError("node.iata must be exactly three letters A–Z (e.g. LAX)")
-    return NodeConfig(name=name, iata=iata)
+    id_raw = m.get("identityPath", m.get("identity_path"))
+    if id_raw is None or (isinstance(id_raw, str) and not str(id_raw).strip()):
+        identity_path: str | None = None
+    else:
+        identity_path = str(id_raw).strip()
+    return NodeConfig(name=name, iata=iata, identity_path=identity_path)
 
 
 def _mqtt_first_str(m: Mapping[str, Any], keys: tuple[str, ...]) -> str:
@@ -388,6 +410,32 @@ def _parse_modules_list(raw: Any, where: str) -> list[ServiceModuleConfig]:
     return out
 
 
+def _parse_letsmesh_brokers(raw: Any, where: str) -> tuple[LetsmeshBrokerConfig, ...]:
+    """Parse ``brokers`` array; omit key to keep :data:`DEFAULT_LETSMESH_BROKERS`."""
+    if raw is None:
+        return DEFAULT_LETSMESH_BROKERS
+    if not isinstance(raw, list):
+        raise ConfigError(f"{where}.brokers must be a JSON array")
+    if len(raw) == 0:
+        raise ConfigError(f"{where}.brokers must contain at least one broker")
+    if len(raw) > 8:
+        raise ConfigError(f"{where}.brokers supports at most 8 entries")
+    out: list[LetsmeshBrokerConfig] = []
+    for i, item in enumerate(raw):
+        bm = _require_mapping(item, f"{where}.brokers[{i}]")
+        host = str(bm.get("host", "")).strip()
+        if not host:
+            raise ConfigError(f"{where}.brokers[{i}].host is required")
+        port = _mqtt_int_field(bm, "port", default=443, where=f"{where}.brokers[{i}]")
+        if not (1 <= port <= 65535):
+            raise ConfigError(f"{where}.brokers[{i}].port must be between 1 and 65535")
+        aud = _mqtt_first_str(bm, ("audience", "jwtAudience", "jwt_audience"))
+        if not aud:
+            aud = host
+        out.append(LetsmeshBrokerConfig(host=host, port=port, audience=aud))
+    return tuple(out)
+
+
 def _parse_letsmesh_module(m: Mapping[str, Any], where: str) -> LetsmeshModuleConfig:
     enabled = bool(m.get("enabled", True))
     qos = _mqtt_int_field(m, "qos", default=0, where=where)
@@ -410,6 +458,7 @@ def _parse_letsmesh_module(m: Mapping[str, Any], where: str) -> LetsmeshModuleCo
     jwt_ttl = float(m.get("jwtTtlSec", m.get("jwt_ttl_sec", 3600.0)))
     if jwt_ttl < 60:
         raise ConfigError(f"{where}: jwtTtlSec must be >= 60")
+    brokers = _parse_letsmesh_brokers(m.get("brokers"), where)
     return LetsmeshModuleConfig(
         enabled=enabled,
         qos=qos,
@@ -419,6 +468,7 @@ def _parse_letsmesh_module(m: Mapping[str, Any], where: str) -> LetsmeshModuleCo
         keepalive=keepalive,
         client_id=client_id,
         jwt_ttl_sec=jwt_ttl,
+        brokers=brokers,
     )
 
 

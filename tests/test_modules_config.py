@@ -61,6 +61,49 @@ def test_logging_and_letsmesh_modules():
     assert app.node.iata == "LAX"
 
 
+def test_letsmesh_custom_brokers():
+    app = load_config_dict(
+        {
+            "node": {"iata": "lax"},
+            "radio": {"driver": "sx1262", "profile": "waveshare"},
+            "service": {
+                "modules": [
+                    {
+                        "type": "letsmesh",
+                        "enabled": True,
+                        "brokers": [
+                            {"host": "mqtt-eu-v1.letsmesh.net", "port": 443},
+                        ],
+                    }
+                ]
+            },
+            "repeaters": [],
+        }
+    )
+    m = app.service.modules[0]
+    assert isinstance(m, LetsmeshModuleConfig)
+    assert len(m.brokers) == 1
+    assert m.brokers[0].host == "mqtt-eu-v1.letsmesh.net"
+    assert m.brokers[0].port == 443
+    assert m.brokers[0].audience == "mqtt-eu-v1.letsmesh.net"
+
+
+def test_letsmesh_brokers_empty_rejected():
+    with pytest.raises(ConfigError, match="at least one broker"):
+        load_config_dict(
+            {
+                "node": {"iata": "lax"},
+                "radio": {"driver": "sx1262", "profile": "waveshare"},
+                "service": {
+                    "modules": [
+                        {"type": "letsmesh", "enabled": True, "brokers": []},
+                    ]
+                },
+                "repeaters": [],
+            }
+        )
+
+
 def test_letsmesh_enabled_requires_iata():
     with pytest.raises(ConfigError, match="node.iata"):
         load_config_dict(

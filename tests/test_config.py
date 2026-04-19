@@ -7,6 +7,18 @@ import pytest
 from pymc_observer.config import ConfigError, load_config_dict
 
 
+def test_node_identity_path_parsed():
+    app = load_config_dict(
+        {
+            "node": {"identity_path": "/abs/observer.id"},
+            "radio": {"driver": "sx1262", "profile": "waveshare"},
+            "service": {},
+            "repeaters": [],
+        }
+    )
+    assert app.node.identity_path == "/abs/observer.id"
+
+
 def test_node_iata_invalid_length():
     with pytest.raises(ConfigError, match="node.iata"):
         load_config_dict(

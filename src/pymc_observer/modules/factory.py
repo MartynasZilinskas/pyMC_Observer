@@ -37,6 +37,7 @@ def build_observer_modules(
                         identity=identity,
                         iata=iata,
                         public_key_hex=pub_hex,
+                        node_name=app.node.name,
                     )
                 )
     return out

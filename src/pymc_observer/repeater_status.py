@@ -6,13 +6,15 @@ import asyncio
 import logging
 import types
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Optional
 
 from pymc_core.node.node import MeshNode
-from pymc_core.protocol import LocalIdentity, PacketBuilder
+from pymc_core.protocol import PacketBuilder
 
 from pymc_observer.config import AppConfig, RepeaterConfig, mesh_node_config_dict
 from pymc_observer.formatting import format_repeater_status_oneline
+from pymc_observer.identity_store import load_or_create_local_identity, resolve_identity_path
 from pymc_observer.radio import build_sx1262_radio
 from pymc_observer.repeater_stats import REQ_TYPE_GET_STATUS, decode_repeater_status_payload
 
@@ -254,8 +256,11 @@ async def fetch_repeater_status(
     selector: str,
     *,
     log: Optional[logging.Logger] = None,
+    config_path: Optional[Path] = None,
 ) -> dict[str, Any]:
     """Return login + protocol result dicts and decoded ``stats`` (if successful)."""
+    if config_path is not None and not config_path.is_file():
+        raise RepeaterStatusError(f"config not found: {config_path}")
     log = log or logging.getLogger("pymc_observer.repeater_status")
     rep = resolve_repeater(app, selector)
     if not rep.enabled:
@@ -266,7 +271,7 @@ async def fetch_repeater_status(
     out_path: list[str | int] = list(rep.path)
 
     radio = build_sx1262_radio(app.radio)
-    identity = LocalIdentity()
+    identity = load_or_create_local_identity(resolve_identity_path(app))
     mesh_cfg = mesh_node_config_dict(app)
     contact = RepeaterContact(name=rep.alias, public_key=pk, out_path=out_path)
     book = SimpleContactBook([contact])
@@ -325,6 +330,11 @@ async def fetch_repeater_status(
             pass
 
 
-def run_repeater_status_sync(app: AppConfig, selector: str) -> dict[str, Any]:
+def run_repeater_status_sync(
+    app: AppConfig,
+    selector: str,
+    *,
+    config_path: Optional[Path] = None,
+) -> dict[str, Any]:
     """Run :func:`fetch_repeater_status` in a fresh event loop (CLI entry)."""
-    return asyncio.run(fetch_repeater_status(app, selector))
+    return asyncio.run(fetch_repeater_status(app, selector, config_path=config_path))
