@@ -1,4 +1,4 @@
-"""Long-running observer: mesh node + packet logging."""
+"""Long-running observer: mesh node + pluggable packet modules."""
 
 from __future__ import annotations
 
@@ -12,7 +12,8 @@ from pymc_core.node.node import MeshNode
 from pymc_core.protocol import LocalIdentity
 
 from pymc_observer.config import ConfigError, default_config_path, load_config_path, mesh_node_config_dict
-from pymc_observer.formatting import format_observed_packet
+from pymc_observer.events import build_packet_event
+from pymc_observer.modules.factory import build_observer_modules
 from pymc_observer.radio import build_sx1262_radio
 
 
@@ -33,21 +34,43 @@ async def _run(config_path: Path) -> None:
 
     radio = build_sx1262_radio(app.radio)
     identity = LocalIdentity()
+    origin_id = identity.get_public_key().hex()
     mesh_cfg = mesh_node_config_dict(app)
     node = MeshNode(radio=radio, local_identity=identity, config=mesh_cfg, logger=log)
 
+    modules = build_observer_modules(app, log, identity=identity)
+    for mod in modules:
+        await mod.start()
+
     async def on_raw(pkt, raw: bytes) -> None:
-        log.info("%s", format_observed_packet(pkt, raw))
+        event = build_packet_event(
+            pkt,
+            raw,
+            origin=app.node.name,
+            origin_id=origin_id,
+        )
+        for mod in modules:
+            try:
+                await mod.handle_packet(event)
+            except Exception:
+                log.exception("observer module failed: %s", type(mod).__name__)
 
     node.dispatcher.set_raw_packet_callback(on_raw)
     log.info("Starting mesh observer (Ctrl+C to stop)")
-    await node.start()
+    try:
+        await node.start()
+    finally:
+        for mod in reversed(modules):
+            try:
+                await mod.aclose()
+            except Exception:
+                log.exception("observer module shutdown failed: %s", type(mod).__name__)
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(
         prog="mc-observer-serve",
-        description="Listen on LoRa and log observed mesh packets.",
+        description="Listen on LoRa and dispatch observed mesh packets to modules.",
     )
     parser.add_argument(
         "--config",

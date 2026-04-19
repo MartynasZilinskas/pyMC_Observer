@@ -1,0 +1,27 @@
+{
+  "node": {
+    "name": "observer-node",
+    "iata": "LAX"
+  },
+  "radio": {
+    "driver": "sx1262",
+    "profile": "waveshare",
+    "frequency_mhz": 869.618,
+    "bandwidth_khz": 62.5,
+    "spreading_factor": 8,
+    "coding_rate": 8,
+    "tx_power": 22
+  },
+  "service": {
+    "logLevel": "INFO",
+    "modules": [
+      { "type": "logging", "enabled": true },
+      {
+        "type": "letsmesh",
+        "enabled": false,
+        "keepalive": 120
+      }
+    ]
+  },
+  "repeaters": []
+}

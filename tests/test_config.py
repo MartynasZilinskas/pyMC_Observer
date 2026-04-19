@@ -7,6 +7,18 @@ import pytest
 from pymc_observer.config import ConfigError, load_config_dict
 
 
+def test_node_iata_invalid_length():
+    with pytest.raises(ConfigError, match="node.iata"):
+        load_config_dict(
+            {
+                "node": {"iata": "AB"},
+                "radio": {"driver": "sx1262", "profile": "waveshare"},
+                "service": {},
+                "repeaters": [],
+            }
+        )
+
+
 def test_load_example_shape():
     data = {
         "node": {"name": "n1"},

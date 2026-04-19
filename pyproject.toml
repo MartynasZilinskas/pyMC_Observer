@@ -17,6 +17,10 @@ dependencies = [
 [project.optional-dependencies]
 dev = [
     "pytest>=8.0",
+    "aiomqtt>=2.0.0",
+]
+mqtt = [
+    "aiomqtt>=2.0.0",
 ]
 
 [project.scripts]
@@ -27,7 +31,7 @@ mc-observer-serve = "pymc_observer.service:main"
 packages = ["src/pymc_observer"]
 
 [tool.hatch.build.targets.sdist]
-include = ["src/pymc_observer", "README.md", "config"]
+include = ["src/pymc_observer", "README.md", "config", "NON_COMPANION_MQTT_RELAY.md"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

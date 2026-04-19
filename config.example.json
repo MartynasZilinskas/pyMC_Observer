@@ -1,6 +1,7 @@
 {
   "node": {
-    "name": "observer-node"
+    "name": "observer-node",
+    "iata": "KUN"
   },
   "radio": {
     "driver": "sx1262",
@@ -12,7 +13,15 @@
     "tx_power": 22
   },
   "service": {
-    "logLevel": "INFO"
+    "logLevel": "INFO",
+    "modules": [
+      { "type": "logging", "enabled": true },
+      {
+        "type": "letsmesh",
+        "enabled": false,
+        "keepalive": 120
+      }
+    ]
   },
   "repeaters": [
     {

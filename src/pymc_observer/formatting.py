@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from pymc_core.protocol.constants import PH_TYPE_SHIFT
 from pymc_core.protocol.utils import PAYLOAD_TYPES, ROUTE_TYPES, format_packet_info
 
 from pymc_observer.config import RepeaterConfig
+from pymc_observer.events import PacketEvent
 
 
 def format_repeater_line(r: RepeaterConfig) -> str:
@@ -94,4 +96,13 @@ def format_observed_packet(pkt, raw: bytes, max_raw_hex: int = 64) -> str:
     return (
         f"OBS {info} type={type_name} route={route_name} "
         f"rssi={rssi} snr={snr} raw_len={len(raw)} raw={raw_hex}"
+    )
+
+
+def format_packet_event_line(event: PacketEvent, max_raw_hex: int = 64) -> str:
+    """Same ``OBS ...`` line shape as :func:`format_observed_packet`, from a :class:`PacketEvent`."""
+    raw_hex = event.raw_hex_preview(max_raw_hex)
+    return (
+        f"OBS {event.packet_info} type={event.packet_type_name} route={event.route_name} "
+        f"rssi={event.rssi} snr={event.snr} raw_len={len(event.raw_bytes)} raw={raw_hex}"
     )

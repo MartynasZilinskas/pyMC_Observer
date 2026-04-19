@@ -10,11 +10,37 @@ from pathlib import Path
 from typing import Any, Mapping
 
 _HOP_RE = re.compile(r"^[0-9A-Fa-f]{2}$")
+_IATA_RE = re.compile(r"^[A-Z]{3}$")
+
+
+@dataclass
+class LoggingModuleConfig:
+    """Log observed packets (``OBS`` lines) to the configured logger."""
+
+    enabled: bool = True
+
+
+@dataclass
+class LetsmeshModuleConfig:
+    """Publish to LetsMesh.net US+EU packet analyzers (requires ``mqtt`` extra; hosts/topics are fixed in code)."""
+
+    enabled: bool = True
+    qos: int = 0
+    queue_max: int = 1000
+    reconnect_min_sec: float = 1.0
+    reconnect_max_sec: float = 60.0
+    keepalive: int = 120
+    client_id: str | None = None
+    jwt_ttl_sec: float = 3600.0
+
+
+ServiceModuleConfig = LoggingModuleConfig | LetsmeshModuleConfig
 
 
 @dataclass
 class NodeConfig:
     name: str = "observer-node"
+    iata: str | None = None  # three-letter code (e.g. LAX) for LetsMesh topic paths
 
 
 @dataclass
@@ -42,6 +68,7 @@ class RadioConfig:
 @dataclass
 class ServiceConfig:
     log_level: str = "INFO"
+    modules: list[ServiceModuleConfig] = field(default_factory=list)
 
 
 @dataclass
@@ -306,23 +333,123 @@ def _parse_radio(raw: Any) -> RadioConfig:
 def _parse_node(raw: Any) -> NodeConfig:
     m = _require_mapping(raw, "node") if raw is not None else {}
     name = str(m.get("name", "observer-node")).strip() or "observer-node"
-    return NodeConfig(name=name)
+    raw_iata = m.get("iata")
+    if raw_iata is None or (isinstance(raw_iata, str) and not str(raw_iata).strip()):
+        iata: str | None = None
+    else:
+        iata = str(raw_iata).strip().upper()
+        if not _IATA_RE.match(iata):
+            raise ConfigError("node.iata must be exactly three letters A–Z (e.g. LAX)")
+    return NodeConfig(name=name, iata=iata)
+
+
+def _mqtt_first_str(m: Mapping[str, Any], keys: tuple[str, ...]) -> str:
+    for k in keys:
+        if k in m and m[k] is not None:
+            s = str(m[k]).strip()
+            if s:
+                return s
+    return ""
+
+
+def _mqtt_opt_str(m: Mapping[str, Any], keys: tuple[str, ...]) -> str | None:
+    s = _mqtt_first_str(m, keys)
+    return s or None
+
+
+def _mqtt_int_field(m: Mapping[str, Any], key: str, *, default: int, where: str) -> int:
+    if key not in m or m[key] is None:
+        return default
+    v = m[key]
+    if isinstance(v, bool):
+        raise ConfigError(f"{where}: {key} must be an integer, not bool")
+    if isinstance(v, int):
+        return v
+    if isinstance(v, float):
+        return int(v)
+    raise ConfigError(f"{where}: {key} must be an integer")
+
+
+def _parse_modules_list(raw: Any, where: str) -> list[ServiceModuleConfig]:
+    if not isinstance(raw, list):
+        raise ConfigError(f"{where} must be a JSON array")
+    if len(raw) == 0:
+        return []
+    out: list[ServiceModuleConfig] = []
+    for i, item in enumerate(raw):
+        mm = _require_mapping(item, f"{where}[{i}]")
+        t = str(mm.get("type", "")).strip().lower()
+        if t == "logging":
+            out.append(LoggingModuleConfig(enabled=bool(mm.get("enabled", True))))
+        elif t == "letsmesh":
+            out.append(_parse_letsmesh_module(mm, f"{where}[{i}]"))
+        else:
+            raise ConfigError(f"{where}[{i}].type must be 'logging' or 'letsmesh', got {t!r}")
+    return out
+
+
+def _parse_letsmesh_module(m: Mapping[str, Any], where: str) -> LetsmeshModuleConfig:
+    enabled = bool(m.get("enabled", True))
+    qos = _mqtt_int_field(m, "qos", default=0, where=where)
+    if qos not in (0, 1, 2):
+        raise ConfigError(f"{where}: qos must be 0, 1, or 2")
+    if "queue_max" in m and m["queue_max"] is not None:
+        queue_max = _mqtt_int_field(m, "queue_max", default=1000, where=where)
+    else:
+        queue_max = _mqtt_int_field(m, "queueMax", default=1000, where=where)
+    if queue_max < 1:
+        raise ConfigError(f"{where}: queueMax must be >= 1")
+    rmin = float(m.get("reconnectMinSec", m.get("reconnect_min_sec", 1.0)))
+    rmax = float(m.get("reconnectMaxSec", m.get("reconnect_max_sec", 60.0)))
+    if rmin <= 0 or rmax <= 0 or rmin > rmax:
+        raise ConfigError(f"{where}: reconnectMinSec/reconnectMaxSec must be positive and min <= max")
+    keepalive = _mqtt_int_field(m, "keepalive", default=120, where=where)
+    if keepalive < 5:
+        raise ConfigError(f"{where}: keepalive must be >= 5")
+    client_id = _mqtt_opt_str(m, ("clientId", "client_id"))
+    jwt_ttl = float(m.get("jwtTtlSec", m.get("jwt_ttl_sec", 3600.0)))
+    if jwt_ttl < 60:
+        raise ConfigError(f"{where}: jwtTtlSec must be >= 60")
+    return LetsmeshModuleConfig(
+        enabled=enabled,
+        qos=qos,
+        queue_max=queue_max,
+        reconnect_min_sec=rmin,
+        reconnect_max_sec=rmax,
+        keepalive=keepalive,
+        client_id=client_id,
+        jwt_ttl_sec=jwt_ttl,
+    )
+
+
+def _validate_app_config(app: AppConfig) -> None:
+    if any(isinstance(m, LetsmeshModuleConfig) and m.enabled for m in app.service.modules):
+        if not app.node.iata:
+            raise ConfigError(
+                "node.iata is required (three letters, e.g. LAX) when an enabled letsmesh module is configured"
+            )
 
 
 def _parse_service(raw: Any) -> ServiceConfig:
     m = _require_mapping(raw, "service") if raw is not None else {}
     level = str(m.get("logLevel", "INFO")).upper().strip() or "INFO"
-    return ServiceConfig(log_level=level)
+    if "modules" not in m or m.get("modules") is None:
+        modules: list[ServiceModuleConfig] = [LoggingModuleConfig(enabled=True)]
+    else:
+        modules = _parse_modules_list(m.get("modules"), "service.modules")
+    return ServiceConfig(log_level=level, modules=modules)
 
 
 def load_config_dict(data: Mapping[str, Any]) -> AppConfig:
     """Parse an already-loaded JSON object."""
-    return AppConfig(
+    app = AppConfig(
         node=_parse_node(data.get("node")),
         radio=_parse_radio(data.get("radio")),
         service=_parse_service(data.get("service")),
         repeaters=_parse_repeaters(data.get("repeaters")),
     )
+    _validate_app_config(app)
+    return app
 
 
 def load_config_path(path: Path) -> AppConfig:

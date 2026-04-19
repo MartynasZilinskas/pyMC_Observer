@@ -13,6 +13,8 @@ Observer for [MeshCore](https://github.com/meshcore-dev/meshcore) LoRa networks 
 ```bash
 cd pyMC_Observer
 uv sync --extra dev
+# Optional: MQTT relay module (aiomqtt)
+uv sync --extra dev --extra mqtt
 ```
 
 Run tools inside the project env:
@@ -35,6 +37,17 @@ Copy and edit [`config/example.json`](config/example.json) (or [`config.example.
   - **`spreading_factor`** (integer, e.g. `8`)
   - **`coding_rate`** (integer **4–8**: LoRa denominator for 4/4 … 4/8; use **`8`** for coding rate 4/8, as expected by pyMC_Core’s SX1262 driver)
   - If both `frequency` and `frequency_mhz` (or `bandwidth` / `bandwidth_khz`) are set, they must agree after conversion.
+- **`node`**: `name`, optional **`iata`** — three letters `A–Z` (e.g. airport-style code). Required when the **`letsmesh`** module is enabled (used in MQTT topic paths).
+- **`service`**: `logLevel`, and optional **`modules`** — pluggable handlers for each observed packet (same `MeshNode` / radio session). If `modules` is omitted, a single **`logging`** module is assumed (same `OBS …` lines as before). See [NON_COMPANION_MQTT_RELAY.md](NON_COMPANION_MQTT_RELAY.md) for LetsMesh relay details.
+
+### Observer modules (`service.modules`)
+
+Each entry is a JSON object with **`type`**: `logging` or `letsmesh`.
+
+- **`logging`**: `enabled` (default `true`) — writes one `OBS …` log line per packet.
+- **`letsmesh`**: publishes to **LetsMesh.net** US+EU packet analyzers over **WSS**; broker hosts and topics are **hardcoded** (`meshcore/{IATA}/{PUBLIC_KEY}/…`). Set **`node.iata`** when this module is enabled. Optional: **`qos`**, **`queueMax`**, **`keepalive`** (default `120`), **`reconnectMinSec`** / **`reconnectMaxSec`**, **`clientId`**, **`jwtTtlSec`**. Install the **`mqtt`** extra (`uv sync --extra mqtt`).
+
+CamelCase keys (`queueMax`, `jwtTtlSec`, …) match the JSON style used elsewhere; snake_case aliases are accepted where implemented in code.
 
 ### Waveshare HAT and pyMC_Core
 
@@ -45,7 +58,7 @@ The published `pymc_core` package does not add a second abstraction above the SX
 - **`mc-observer repeaters list`** — print all repeaters from config.
 - **`mc-observer repeaters show <alias|publicKey>`** — print one repeater.
 - **`mc-observer repeaters status <alias|publicKey>`** — login with the configured wire password (`credentials.password` or legacy `guest` / `admin`), then fetch MeshCore `GET_STATUS` (0x01) and print decoded repeater stats (requires SX1262 hardware and a valid 32-byte `publicKey`). Empty password is allowed if your repeater is set up for it.
-- **`mc-observer-serve`** — start the mesh node and log observed packets (parsed + raw hex summary).
+- **`mc-observer-serve`** — start the mesh node and run **`service.modules`** on each observed packet (default: logging only).
 
 Example:
 
